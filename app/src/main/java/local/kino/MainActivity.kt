@@ -110,6 +110,7 @@ class MainActivity : Activity() {
     private val debug: Boolean by lazy {
         (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
+    private val uiDensity: Float by lazy { DisplayScale.uiDensity(this) }
 
     private var filterEnabled = true
     private var experimentalAdRules = false
@@ -176,8 +177,10 @@ class MainActivity : Activity() {
             mainHandler.post { onDrivingRestrictionChanged(true) }
         }
 
-        remoteInput.initialize(sessionStore.loadMode(), defaultInputMode())
+        val defaultMode = defaultInputMode()
+        remoteInput.initialize(sessionStore.loadModeWithMigration(defaultMode), defaultMode)
         updateModeButton(remoteInput.mode)
+        updateChromeFocusability(remoteInput.mode)
         updateButton.isEnabled = true
         if (debug && initialValidationPage != null) {
             zonaWebView.loadValidationPage(initialValidationPage!!)
@@ -186,7 +189,10 @@ class MainActivity : Activity() {
         }
         updateChromeVisibility()
         updateManager = UpdateManager(this, updateListener)
-        if (!(debug && (initialValidationPage != null || simulateDriving))) {
+        // Автоматическая проверка обновлений — только в release-сборке; в debug
+        // доступна ручная проверка кнопкой «Обновить» (без ложного предложения
+        // установить release APK поверх debug-подписи).
+        if (!debug) {
             mainHandler.postDelayed({ if (!destroyed) beginUpdateCheck(manual = false) }, 1800L)
         }
     }
@@ -385,7 +391,7 @@ class MainActivity : Activity() {
         val loadingText = TextView(this).apply {
             text = getString(R.string.state_loading)
             setTextColor(getColor(R.color.kino_muted))
-            textSize = 16f
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(16f))
             gravity = Gravity.CENTER
             setPadding(0, dp(12), 0, 0)
         }
@@ -408,7 +414,7 @@ class MainActivity : Activity() {
         }
         errorMessageView = TextView(this).apply {
             setTextColor(getColor(R.color.kino_text))
-            textSize = 18f
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(18f))
             gravity = Gravity.CENTER
             maxLines = 3
         }
@@ -456,7 +462,7 @@ class MainActivity : Activity() {
         emptySearchText = TextView(this).apply {
             text = getString(R.string.empty_search)
             setTextColor(getColor(R.color.kino_text))
-            textSize = 14f
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(14f))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -484,7 +490,7 @@ class MainActivity : Activity() {
         restrictionBanner = TextView(this).apply {
             text = getString(R.string.driving_restricted)
             setTextColor(Color.WHITE)
-            textSize = 14f
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(14f))
             gravity = Gravity.CENTER
             setBackgroundColor(getColor(R.color.kino_accent))
             setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -509,7 +515,7 @@ class MainActivity : Activity() {
         }
         updateTitleView = TextView(this).apply {
             setTextColor(getColor(R.color.kino_text))
-            textSize = 20f
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(20f))
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
         }
@@ -522,7 +528,7 @@ class MainActivity : Activity() {
         )
         updateMessageView = TextView(this).apply {
             setTextColor(getColor(R.color.kino_muted))
-            textSize = 16f
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(16f))
             gravity = Gravity.CENTER
             maxLines = 6
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -597,7 +603,7 @@ class MainActivity : Activity() {
             id = View.generateViewId()
             setTextColor(resources.getColorStateList(R.color.bar_button_text, theme))
             background = resources.getDrawable(R.drawable.bg_bar_button, theme)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(14f))
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
@@ -614,19 +620,23 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+    private fun dp(value: Int): Int = (value * uiDensity).roundToInt()
+
+    private fun sp(value: Float): Float = value * uiDensity
 
     private fun defaultInputMode(): InputMode {
         val pm = packageManager
-        val television = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEVISION) ||
-            pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+        val television = DisplayScale.isTelevision(this)
         val touch = pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
-        return if (television || !touch) InputMode.FOCUS else InputMode.TOUCH
+        // На ТВ и приставках с пультом основной режим — экранный курсор;
+        // режим «Фокус» остаётся доступен через переключатель.
+        return if (television || !touch) InputMode.CURSOR else InputMode.TOUCH
     }
 
     private val remoteCallbacks = object : RemoteInput.Callbacks {
         override fun onModeChanged(mode: InputMode) {
             updateModeButton(mode)
+            updateChromeFocusability(mode)
         }
 
         override fun isImeVisible(): Boolean = imeVisible
@@ -669,6 +679,24 @@ class MainActivity : Activity() {
         }
         modeButton.text = getString(res)
         modeButton.contentDescription = getString(R.string.mode_toggle_description)
+    }
+
+    /**
+     * В режиме курсора и касаний собственные кнопки панелей не получают
+     * фокусного контура: указатель — единственный визуальный фокус.
+     */
+    private fun updateChromeFocusability(mode: InputMode) {
+        if (!::homeButton.isInitialized || !::updateButton.isInitialized) return
+        val focusable = mode == InputMode.FOCUS
+        val controls = listOf(
+            homeButton, backButton, modeButton, updateButton,
+            seekBackButton, playPauseButton, seekForwardButton, fullscreenButton,
+            emptySearchDismiss
+        )
+        for (view in controls) {
+            if (!focusable && view.isFocused) view.clearFocus()
+            if (view.isFocusable != focusable) view.isFocusable = focusable
+        }
     }
 
     // ---------- Системные отступы и клавиатура ----------
@@ -980,6 +1008,8 @@ class MainActivity : Activity() {
         ) {
             zonaWebView.webView.requestFocus()
             zonaWebView.evaluate(SiteAdapter.ensureFocusJs(), null)
+        } else if (::remoteInput.isInitialized && remoteInput.mode == InputMode.CURSOR) {
+            remoteInput.clearNativeFocus()
         }
     }
 
@@ -1323,6 +1353,8 @@ class MainActivity : Activity() {
                 ) {
                     zonaWebView.webView.requestFocus()
                     zonaWebView.evaluate(SiteAdapter.ensureFocusJs(), null)
+                } else if (::remoteInput.isInitialized && remoteInput.mode == InputMode.CURSOR) {
+                    remoteInput.clearNativeFocus()
                 }
             }
             return
@@ -1552,6 +1584,14 @@ class MainActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (::fullscreenController.isInitialized) fullscreenController.onWindowFocusChanged(hasFocus)
         if (!hasFocus && ::remoteInput.isInitialized) remoteInput.cancelKeys()
+        if (hasFocus && ::remoteInput.isInitialized && remoteInput.mode == InputMode.CURSOR) {
+            remoteInput.clearNativeFocus()
+            mainHandler.postDelayed({
+                if (!destroyed && ::remoteInput.isInitialized && remoteInput.mode == InputMode.CURSOR) {
+                    remoteInput.clearNativeFocus()
+                }
+            }, 150L)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

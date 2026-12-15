@@ -65,7 +65,10 @@ class SessionStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun saveMode(mode: InputMode) {
-        prefs.edit().putString(KEY_MODE, mode.name).apply()
+        prefs.edit()
+            .putString(KEY_MODE, mode.name)
+            .putInt(KEY_MODE_SCHEMA, MODE_SCHEMA_CURSOR_DEFAULT)
+            .apply()
     }
 
     fun loadMode(): InputMode? {
@@ -75,6 +78,21 @@ class SessionStore(context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Однократная миграция для ТВ: после перехода на управление курсором
+     * сохранённый ранее режим «Фокус» игнорируется, пока пользователь сам не
+     * переключит режим в новой версии.
+     */
+    fun loadModeWithMigration(defaultMode: InputMode): InputMode? {
+        if (defaultMode != InputMode.CURSOR) return loadMode()
+        val schema = prefs.getInt(KEY_MODE_SCHEMA, 1)
+        if (schema < MODE_SCHEMA_CURSOR_DEFAULT) {
+            prefs.edit().putInt(KEY_MODE_SCHEMA, MODE_SCHEMA_CURSOR_DEFAULT).apply()
+            return null
+        }
+        return loadMode()
     }
 
     fun saveNavigation(context: NavigationContext) {
@@ -130,6 +148,8 @@ class SessionStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "kino_session"
         private const val KEY_MODE = "input_mode"
+        private const val KEY_MODE_SCHEMA = "input_mode_schema"
+        private const val MODE_SCHEMA_CURSOR_DEFAULT = 2
         private const val KEY_PAGE_URL = "nav_page_url"
         private const val KEY_SCROLL = "nav_scroll"
         private const val KEY_ANCHOR = "nav_focus_anchor"

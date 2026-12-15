@@ -5,23 +5,26 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
+import local.kino.DisplayScale
 import local.kino.R
 import local.kino.state.InputMode
 import local.kino.web.SiteAdapter
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sqrt
 
 /** Видимый указатель с контрастной обводкой на светлом и тёмном фоне. */
 class CursorOverlayView(context: Context) : View(context) {
-    private val density = resources.displayMetrics.density
-    private val dotRadius = resources.getDimension(R.dimen.cursor_radius)
+    private val density = DisplayScale.uiDensity(context)
+    private val dotRadius = 7f * density
     private val ringRadius = dotRadius + 2.5f * density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -65,8 +68,9 @@ class CursorOverlayView(context: Context) : View(context) {
 }
 
 /**
- * Управление пультом: фокус по DOM, экранный курсор с плавным ускорением,
- * прокрутка у края, одно действие OK и переключение режимов.
+ * Управление пультом: экранный курсор с плавным разгоном, инерционным
+ * замедлением и прокруткой у края, плюс резервный режим фокуса по DOM.
+ * OK в курсоре передаёт одно касание в точку указателя.
  */
 class RemoteInput(
     private val activity: Activity,
@@ -85,15 +89,17 @@ class RemoteInput(
         fun saveMode(mode: InputMode)
     }
 
-    var mode: InputMode = InputMode.FOCUS
+    var mode: InputMode = InputMode.CURSOR
         private set
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val uiDensity: Float = DisplayScale.uiDensity(activity)
+    private val choreographer = Choreographer.getInstance()
     private val pressedKeys = LinkedHashSet<Int>()
-    private var activeDirKey: Int? = null
-    private var dirDownTime = 0L
-    private var lastTickTime = 0L
-    private var tickerRunning = false
+    private var heldStartNanos = 0L
+    private var lastFrameNanos = 0L
+    private var velocityX = 0f
+    private var velocityY = 0f
+    private var frameScheduled = false
     private var cursorReady = false
     private var cursorX = 0f
     private var cursorY = 0f
@@ -101,31 +107,8 @@ class RemoteInput(
     private var scrollAccumY = 0f
     private var lastScrollEval = 0L
 
-    private val ticker = object : Runnable {
-        override fun run() {
-            tickerRunning = false
-            if (mode != InputMode.CURSOR) return
-            val key = activeDirKey ?: return
-            val vec = vectorFor(key) ?: return
-            val now = SystemClock.uptimeMillis()
-            val dt = ((now - lastTickTime).coerceIn(1L, 64L)) / 1000f
-            lastTickTime = now
-            val elapsed = (now - dirDownTime).coerceAtLeast(0L) / 1000f
-            val density = activity.resources.displayMetrics.density
-            val baseSpeed = 180f * density
-            val maxSpeed = 1400f * density
-            val speed = baseSpeed + (maxSpeed - baseSpeed) * (elapsed / 1.0f).coerceIn(0f, 1f)
-            val stepX = vec.first * speed * dt
-            val stepY = vec.second * speed * dt
-
-            if (!cursorReady) ensureCursor()
-            applyCursorStep(stepX, stepY, now)
-
-            if (mode == InputMode.CURSOR && activeDirKey != null) {
-                tickerRunning = true
-                handler.postDelayed(this, 16L)
-            }
-        }
+    private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
+        onFrame(frameTimeNanos)
     }
 
     init {
@@ -136,6 +119,7 @@ class RemoteInput(
             val newH = b - t
             if (newW <= 0 || newH <= 0) return@addOnLayoutChangeListener
             if (cursorReady && oldW > 0 && oldH > 0 && (oldW != newW || oldH != newH)) {
+                stopCursorMotion()
                 cursorX = (cursorX * newW / oldW).coerceIn(0f, (newW - 1).coerceAtLeast(0).toFloat())
                 cursorY = (cursorY * newH / oldH).coerceIn(0f, (newH - 1).coerceAtLeast(0).toFloat())
             } else if (!cursorReady) {
@@ -149,14 +133,15 @@ class RemoteInput(
 
     fun initialize(savedMode: InputMode?, defaultMode: InputMode) {
         val startMode = when (savedMode) {
-            InputMode.FOCUS, InputMode.CURSOR -> savedMode
-            InputMode.TOUCH -> InputMode.TOUCH
+            InputMode.FOCUS, InputMode.CURSOR, InputMode.TOUCH -> savedMode
             null -> defaultMode
         }
         mode = startMode
+        stopCursorMotion()
         if (mode == InputMode.CURSOR) {
             overlay.visibility = View.VISIBLE
             ensureCursor()
+            clearNativeFocus()
         } else {
             overlay.visibility = View.GONE
         }
@@ -172,6 +157,15 @@ class RemoteInput(
         } else if (mode == InputMode.CURSOR) {
             ensureCursor()
             overlay.visibility = View.VISIBLE
+            clearNativeFocus()
+        }
+    }
+
+    fun clearNativeFocus() {
+        try {
+            activity.currentFocus?.clearFocus()
+        } catch (_: Exception) {
+            // ignore
         }
     }
 
@@ -181,7 +175,7 @@ class RemoteInput(
             return
         }
         mode = newMode
-        stopTicker()
+        stopCursorMotion()
         applyModeVisuals()
         webView.evaluateJavascript(SiteAdapter.setInputModeJs(jsModeName(mode)), null)
         if (mode == InputMode.FOCUS) {
@@ -200,7 +194,7 @@ class RemoteInput(
         val next = when (mode) {
             InputMode.FOCUS -> InputMode.CURSOR
             InputMode.CURSOR -> InputMode.FOCUS
-            InputMode.TOUCH -> InputMode.FOCUS
+            InputMode.TOUCH -> InputMode.CURSOR
         }
         setMode(next)
     }
@@ -209,6 +203,7 @@ class RemoteInput(
         if (mode == InputMode.CURSOR) {
             overlay.visibility = View.VISIBLE
             ensureCursor()
+            clearNativeFocus()
         } else {
             overlay.visibility = View.GONE
         }
@@ -230,18 +225,14 @@ class RemoteInput(
             return handleCursorKey(event, key, isDpad, isOk)
         }
         if (callbacks.isNativeFocusLayerActive()) return false
-
-        var switchedFromTouch = false
         if (mode == InputMode.TOUCH) {
             if (event.action == KeyEvent.ACTION_DOWN) {
-                setMode(InputMode.FOCUS)
-                switchedFromTouch = true
-            } else {
-                return false
+                setMode(InputMode.CURSOR)
+                return handleCursorKey(event, key, isDpad, isOk)
             }
+            return false
         }
-        if (mode != InputMode.FOCUS) return false
-        if (!switchedFromTouch && !webView.hasFocus()) return false
+        if (!webView.hasFocus()) return false
         return handleFocusKey(event, key, isDpad, isOk)
     }
 
@@ -291,34 +282,40 @@ class RemoteInput(
         imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
     }
 
+    // ---------- Плавное движение курсора ----------
+
     private fun handleCursorKey(event: KeyEvent, key: Int, isDpad: Boolean, isOk: Boolean): Boolean {
         if (isDpad) {
-            val now = SystemClock.uptimeMillis()
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
                     if (event.repeatCount == 0) {
-                        pressedKeys.add(key)
-                        activeDirKey = key
-                        dirDownTime = now
                         ensureCursor()
-                        val vec = vectorFor(key)
-                        if (vec != null) {
-                            val nudge = 12f * activity.resources.displayMetrics.density
-                            applyCursorStep(vec.first * nudge, vec.second * nudge, now)
+                        if (pressedKeys.isEmpty()) {
+                            heldStartNanos = System.nanoTime()
                         }
-                        if (!tickerRunning) {
-                            lastTickTime = now
-                            tickerRunning = true
-                            handler.postDelayed(ticker, 16L)
-                        }
+                        pressedKeys.add(key)
+                        scheduleFrames()
                     }
                 }
                 KeyEvent.ACTION_UP -> {
-                    pressedKeys.remove(key)
-                    if (activeDirKey == key) {
-                        activeDirKey = pressedKeys.lastOrNull()
-                        dirDownTime = now
-                        if (activeDirKey == null) stopTicker()
+                    val wasPressed = pressedKeys.remove(key)
+                    if (wasPressed && pressedKeys.isEmpty()) {
+                        val heldSeconds = (System.nanoTime() - heldStartNanos) / 1_000_000_000f
+                        val vec = vectorFor(key)
+                        if (vec != null && heldSeconds < TAP_IMPULSE_WINDOW_SEC) {
+                            // Короткое нажатие пульта: мягкий короткий докат вместо
+                            // мгновенного скачка указателя.
+                            val glideSpeed = (TAP_GLIDE_DISTANCE_DP / TAP_GLIDE_TAU) * uiDensity
+                            val currentAlong = velocityX * vec.first + velocityY * vec.second
+                            if (currentAlong < glideSpeed) {
+                                val add = glideSpeed - currentAlong
+                                velocityX += vec.first * add
+                                velocityY += vec.second * add
+                            }
+                        }
+                        scheduleFrames()
+                    } else if (wasPressed) {
+                        scheduleFrames()
                     }
                 }
             }
@@ -334,6 +331,68 @@ class RemoteInput(
         return false
     }
 
+    private fun scheduleFrames() {
+        if (frameScheduled || mode != InputMode.CURSOR) return
+        frameScheduled = true
+        choreographer.postFrameCallback(frameCallback)
+    }
+
+    private fun onFrame(frameTimeNanos: Long) {
+        frameScheduled = false
+        if (mode != InputMode.CURSOR) {
+            velocityX = 0f
+            velocityY = 0f
+            lastFrameNanos = 0L
+            return
+        }
+        val dt = if (lastFrameNanos == 0L) {
+            1f / 60f
+        } else {
+            ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(1f / 240f, 0.05f)
+        }
+        lastFrameNanos = frameTimeNanos
+
+        var dx = 0f
+        var dy = 0f
+        for (key in pressedKeys) {
+            val vec = vectorFor(key) ?: continue
+            dx += vec.first
+            dy += vec.second
+        }
+        val len = sqrt(dx * dx + dy * dy)
+        if (len > 0.001f) {
+            dx /= len
+            dy /= len
+            val heldSeconds = ((frameTimeNanos - heldStartNanos).coerceAtLeast(0L)) / 1_000_000_000f
+            val t = (heldSeconds / HOLD_RAMP_SECONDS).coerceIn(0f, 1f)
+            val ramp = t * t * (3f - 2f * t) // плавный smoothstep-разгон
+            val speedDp = BASE_SPEED_DP + (MAX_SPEED_DP - BASE_SPEED_DP) * ramp
+            val targetX = dx * speedDp * uiDensity
+            val targetY = dy * speedDp * uiDensity
+            val alpha = 1f - exp((-dt / ACCEL_TAU).toDouble()).toFloat()
+            velocityX += (targetX - velocityX) * alpha
+            velocityY += (targetY - velocityY) * alpha
+        } else {
+            // Плавное инерционное торможение после отпускания кнопки.
+            val decay = exp((-dt / DECEL_TAU).toDouble()).toFloat()
+            velocityX *= decay
+            velocityY *= decay
+        }
+
+        val speed = sqrt(velocityX * velocityX + velocityY * velocityY)
+        val speedDp = speed / uiDensity
+        if (speedDp < STOP_THRESHOLD_DP && (pressedKeys.isEmpty() || len <= 0.001f)) {
+            velocityX = 0f
+            velocityY = 0f
+            lastFrameNanos = 0L
+            flushScroll(frameTimeNanos / 1_000_000L, force = true)
+            return
+        }
+        if (!cursorReady) ensureCursor()
+        applyCursorStep(velocityX * dt, velocityY * dt, frameTimeNanos / 1_000_000L)
+        scheduleFrames()
+    }
+
     private fun applyCursorStep(stepX: Float, stepY: Float, now: Long) {
         if (mode != InputMode.CURSOR || overlay.width <= 0 || overlay.height <= 0) return
         val maxX = (overlay.width - 1).coerceAtLeast(0).toFloat()
@@ -345,37 +404,47 @@ class RemoteInput(
         overlay.setCursorPosition(cursorX, cursorY)
         val leftoverX = stepX - (cursorX - oldX)
         val leftoverY = stepY - (cursorY - oldY)
-        if (kotlin.math.abs(leftoverX) <= 0.5f && kotlin.math.abs(leftoverY) <= 0.5f) return
-        val rect = webRectRelativeToOverlay() ?: return
-        scrollAccumX += leftoverX
-        scrollAccumY += leftoverY
-        if (now - lastScrollEval >= 50L) {
-            val dx = scrollAccumX
-            val dy = scrollAccumY
-            scrollAccumX = 0f
-            scrollAccumY = 0f
-            lastScrollEval = now
-            // Указатель у края экрана продолжает прокручивать содержимое под ним.
-            val localX = (cursorX - rect[0]).coerceIn(0f, (webView.width - 1).coerceAtLeast(0).toFloat())
-            val localY = (cursorY - rect[1]).coerceIn(0f, (webView.height - 1).coerceAtLeast(0).toFloat())
-            webView.evaluateJavascript(
-                SiteAdapter.scrollAtJs(localX.toDouble(), localY.toDouble(), dx.toDouble(), dy.toDouble()),
-                null
-            )
+        if (abs(leftoverX) > 0.02f || abs(leftoverY) > 0.02f) {
+            scrollAccumX += leftoverX
+            scrollAccumY += leftoverY
+            flushScroll(now, force = false)
         }
     }
 
-    private fun stopTicker() {
-        handler.removeCallbacks(ticker)
-        tickerRunning = false
+    private fun flushScroll(now: Long, force: Boolean) {
+        if (!force && now - lastScrollEval < SCROLL_FLUSH_INTERVAL_MS) return
+        if (abs(scrollAccumX) < 0.05f && abs(scrollAccumY) < 0.05f) return
+        val rect = webRectRelativeToOverlay() ?: return
+        lastScrollEval = now
+        val dx = scrollAccumX
+        val dy = scrollAccumY
+        scrollAccumX = 0f
+        scrollAccumY = 0f
+        // Указатель у края экрана продолжает плавно прокручивать содержимое под ним.
+        val localX = (cursorX - rect[0]).coerceIn(0f, (webView.width - 1).coerceAtLeast(0).toFloat())
+        val localY = (cursorY - rect[1]).coerceIn(0f, (webView.height - 1).coerceAtLeast(0).toFloat())
+        webView.evaluateJavascript(
+            SiteAdapter.scrollAtJs(localX.toDouble(), localY.toDouble(), dx.toDouble(), dy.toDouble()),
+            null
+        )
+    }
+
+    private fun stopCursorMotion() {
         pressedKeys.clear()
-        activeDirKey = null
+        velocityX = 0f
+        velocityY = 0f
+        lastFrameNanos = 0L
+        heldStartNanos = 0L
+        if (frameScheduled) {
+            choreographer.removeFrameCallback(frameCallback)
+            frameScheduled = false
+        }
         scrollAccumX = 0f
         scrollAccumY = 0f
     }
 
     fun cancelKeys() {
-        stopTicker()
+        stopCursorMotion()
     }
 
     private fun ensureCursor() {
@@ -396,6 +465,7 @@ class RemoteInput(
     /** Пересчёт позиции курсора после смены размеров или выхода из полноэкранного режима. */
     fun onContainerResized() {
         if (mode == InputMode.CURSOR) {
+            stopCursorMotion()
             ensureCursor()
         }
     }
@@ -437,8 +507,7 @@ class RemoteInput(
     }
 
     fun release() {
-        stopTicker()
-        handler.removeCallbacksAndMessages(null)
+        stopCursorMotion()
     }
 
     private fun directionFor(key: Int): String? = when (key) {
@@ -461,5 +530,18 @@ class RemoteInput(
         InputMode.FOCUS -> "focus"
         InputMode.CURSOR -> "cursor"
         InputMode.TOUCH -> "touch"
+    }
+
+    companion object {
+        private const val BASE_SPEED_DP = 200f
+        private const val MAX_SPEED_DP = 900f
+        private const val HOLD_RAMP_SECONDS = 1.0f
+        private const val ACCEL_TAU = 0.09f
+        private const val DECEL_TAU = 0.08f
+        private const val STOP_THRESHOLD_DP = 4f
+        private const val TAP_IMPULSE_WINDOW_SEC = 0.055f
+        private const val TAP_GLIDE_DISTANCE_DP = 11f
+        private const val TAP_GLIDE_TAU = 0.09f
+        private const val SCROLL_FLUSH_INTERVAL_MS = 28L
     }
 }

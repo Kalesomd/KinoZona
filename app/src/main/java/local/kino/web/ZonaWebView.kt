@@ -22,6 +22,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import local.kino.DisplayScale
 import local.kino.R
 import java.io.ByteArrayInputStream
 import java.util.Locale
@@ -86,6 +87,10 @@ class ZonaWebView @JvmOverloads constructor(
         s.safeBrowsingEnabled = true
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+        val initialScale = DisplayScale.webInitialScalePercent(context)
+        if (initialScale > 0) {
+            webView.setInitialScale(initialScale)
+        }
     }
 
     private val kinoClient: WebViewClient by lazy {

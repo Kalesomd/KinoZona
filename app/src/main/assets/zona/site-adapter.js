@@ -12,13 +12,23 @@
         '[tabindex]:not([tabindex="-1"]),[role="button"],[contenteditable="true"],summary';
     var AD_HOSTS = ['xvacdn77.pupibujisareni.com', 'pupibujisareni.com'];
 
+    // Отношение CSS-пикселя к пикселю View: при adaptive initialScale
+    // devicePixelRatio умножается на масштаб visualViewport.
+    function pixelRatio() {
+        var dpr = window.devicePixelRatio || 1;
+        var vv = window.visualViewport;
+        if (vv && vv.scale) return dpr * vv.scale;
+        return dpr;
+    }
+
     // Видимый фокус для пульта; в режимах курсора и касаний не навязываем обводку.
     try {
         var focusStyle = document.createElement('style');
         focusStyle.id = 'kino-focus-style';
         focusStyle.textContent =
             'html.kino-mode-focus :focus{outline:3px solid #FFD54F !important;outline-offset:2px !important;}' +
-            'html.kino-mode-focus video:focus,html.kino-mode-focus body:focus{outline:none !important;}';
+            'html.kino-mode-focus video:focus,html.kino-mode-focus body:focus{outline:none !important;}' +
+            'html.kino-mode-cursor :focus,html.kino-mode-touch :focus{outline:none !important;}';
         (document.head || document.documentElement).appendChild(focusStyle);
     } catch (e0) { /* ignore */ }
 
@@ -192,7 +202,7 @@
 
     function viewportPoint(el) {
         var r = el.getBoundingClientRect();
-        var dpr = window.devicePixelRatio || 1;
+        var dpr = pixelRatio();
         var x = Math.round((r.left + r.width / 2) * dpr);
         var y = Math.round((r.top + r.height / 2) * dpr);
         return x + ',' + y;
@@ -554,7 +564,7 @@
     // ---------- Прокрутка и контекст ----------
 
     function scrollAt(px, py, dxPx, dyPx) {
-        var dpr = window.devicePixelRatio || 1;
+        var dpr = pixelRatio();
         var x = px / dpr, y = py / dpr;
         var dx = dxPx / dpr, dy = dyPx / dpr;
         var el = null;

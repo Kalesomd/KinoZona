@@ -73,7 +73,7 @@ adb shell am start -n local.kino/.MainActivity --ez enable_ad_network_rule true
 
 ### Проверка release-сборки (T026)
 
-- `./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug` завершились успешно; 18 модульных тестов прошли, lint — 0 ошибок.
+- `./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug` завершились успешно; 21 модульный тест прошёл, lint — 0 ошибок.
 - В release APK отсутствуют `assets/validation/*`; отладочная контрольная страница доступна только в debug.
 - `WebView.setWebContentsDebuggingEnabled` включается только при `FLAG_DEBUGGABLE`; release-сборка не включает отладку WebView.
 - В журнал пишутся только идентификатор правила и хост (без пути, параметров, cookies и токенов), и только в debug.
