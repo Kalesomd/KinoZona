@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kino_background">#0D1118</color>
+    <color name="kino_surface">#18202D</color>
+    <color name="kino_surface_pressed">#263244</color>
+    <color name="kino_accent">#E53935</color>
+    <color name="kino_focus">#FFD54F</color>
+    <color name="kino_text">#F5F5F5</color>
+    <color name="kino_text_on_focus">#1B1B1B</color>
+    <color name="kino_muted">#B0BEC5</color>
+</resources>

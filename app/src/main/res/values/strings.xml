@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KINO</string>
+    <string name="action_home">Главная</string>
+    <string name="action_back">Назад</string>
+    <string name="action_retry">Повторить</string>
+    <string name="action_dismiss">Понятно</string>
+    <string name="mode_focus">Ввод: Фокус</string>
+    <string name="mode_cursor">Ввод: Курсор</string>
+    <string name="mode_touch">Ввод: Касание</string>
+    <string name="mode_toggle_description">Переключатель режима ввода «Фокус / Курсор»</string>
+    <string name="player_seek_back">-10 с</string>
+    <string name="player_seek_forward">+10 с</string>
+    <string name="player_pause">Пауза</string>
+    <string name="player_play">Играть</string>
+    <string name="player_fullscreen">Во весь экран</string>
+    <string name="player_bar_description">Управление воспроизведением</string>
+    <string name="state_loading">Загрузка…</string>
+    <string name="error_offline">Нет подключения к интернету. Проверьте сеть и повторите попытку.</string>
+    <string name="error_site_unavailable">Сайт недоступен. Попробуйте повторить позже.</string>
+    <string name="error_tls">Не удалось установить защищённое соединение.</string>
+    <string name="error_http">Не удалось загрузить страницу (код %1$d).</string>
+    <string name="error_unknown">Не удалось загрузить страницу. Попробуйте повторить.</string>
+    <string name="error_player_unavailable">Плеер недоступен. Попробуйте повторить.</string>
+    <string name="empty_search">Ничего не найдено. Попробуйте изменить запрос.</string>
+    <string name="driving_restricted">Просмотр видео доступен только на стоянке</string>
+</resources>

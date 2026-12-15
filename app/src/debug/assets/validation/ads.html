@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KINO — контрольная страница</title>
+<style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #0d1118; color: #f5f5f5; font-family: sans-serif; }
+    body { overflow-x: hidden; -webkit-text-size-adjust: 100%; }
+    button { font: inherit; }
+    .hidden { display: none !important; }
+    header.top {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+        padding: 6px 8px; background: #141b26; border-bottom: 1px solid #263244;
+    }
+    .brand { font-weight: 700; margin-right: 8px; white-space: nowrap; }
+    .brand span { font-weight: 400; color: #b0bec5; font-size: 12px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btn {
+        min-height: 48px; min-width: 48px; padding: 8px 12px;
+        background: #18202d; color: #f5f5f5; border: 1px solid #334155;
+        border-radius: 6px; cursor: pointer;
+    }
+    .btn.primary { background: #e53935; border-color: #ff6b66; font-weight: 700; }
+    .btn:focus { outline: 3px solid #ffd54f; outline-offset: 2px; }
+    .ad-banner, .ad-slot {
+        background: #ffd54f; color: #1b1b1b; padding: 10px 12px;
+        font-weight: 700; text-align: center; border-bottom: 2px solid #ff8f00;
+    }
+    .ad-label { display: block; font-size: 12px; }
+    main { padding: 10px 12px 24px; }
+    h1 { margin: 4px 0 8px; font-size: 22px; }
+    .muted { color: #b0bec5; font-size: 14px; }
+    .grid {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+        gap: 8px; margin-top: 10px;
+    }
+    .card {
+        min-height: 64px; text-align: left; padding: 10px 12px;
+        background: #18202d; color: #f5f5f5; border: 1px solid #334155;
+        border-radius: 6px; cursor: pointer;
+    }
+    .card small { display: block; color: #b0bec5; margin-top: 4px; }
+    #dynamicSlot { margin-top: 10px; }
+    .dynamic-good {
+        padding: 10px 12px; background: #16261c; border: 1px solid #2e7d32;
+        border-radius: 6px; margin-top: 6px; color: #c8e6c9;
+    }
+    .view { padding-bottom: 24px; }
+    .card-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+    .card-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .player { position: relative; width: 100%; max-width: 640px; margin: 12px auto 0; background: #000; border: 1px solid #263244; border-radius: 8px; overflow: hidden; }
+    .video-surface { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+    video#mainVideo { width: 100%; height: 100%; display: block; background: #000; }
+    .preroll-overlay { position: absolute; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; z-index: 3; }
+    .preroll-overlay video { width: 100%; height: 100%; object-fit: cover; opacity: .75; }
+    .preroll-shade { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(0,0,0,.45); }
+    .preroll-label { font-size: 22px; font-weight: 700; color: #ffd54f; }
+    .preroll-note { font-size: 14px; color: #fff; }
+    .panel {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 4;
+        display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+        padding: 6px; background: rgba(13,17,24,.88);
+    }
+    .ctrl { min-height: 48px; min-width: 48px; padding: 8px 10px; background: #18202d; color: #f5f5f5; border: 1px solid #334155; border-radius: 6px; cursor: pointer; }
+    .ctrl:focus { outline: 3px solid #ffd54f; outline-offset: 2px; }
+    #timeLabel { margin-left: auto; padding: 0 8px; color: #b0bec5; font-size: 13px; white-space: nowrap; }
+    .player-actions { max-width: 640px; margin: 10px auto 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .search-dialog {
+        position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.65);
+        display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px;
+    }
+    .dialog-box { width: min(560px, 100%); background: #18202d; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+    .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    #searchInput {
+        width: 100%; min-height: 48px; font-size: 16px; padding: 8px 10px;
+        background: #0d1118; color: #f5f5f5; border: 1px solid #475569; border-radius: 6px;
+    }
+    #searchInput:focus { outline: 3px solid #ffd54f; outline-offset: 2px; }
+    .results { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .empty { margin-top: 10px; padding: 10px; border-radius: 6px; background: #2b1c1c; color: #ffcdd2; }
+</style>
+</head>
+<body data-kino-page="catalog">
+
+<header class="top">
+    <div class="brand">KINO <span>контрольная страница</span></div>
+    <div class="actions">
+        <button class="btn" id="openSearch">Поиск</button>
+        <button class="btn" id="openCard">Открыть карточку</button>
+        <button class="btn" id="addDynamic">Динамический баннер</button>
+        <button class="btn" id="simulateError">Сбой сети</button>
+    </div>
+</header>
+
+<div class="ad-banner" data-kino-ad>РЕКЛАМА · статический баннер</div>
+<div class="ad-slot"><span class="ad-label">Рекламная подпись</span> · контейнер объявления</div>
+
+<main>
+    <section id="catalogView" class="view">
+        <h1>Каталог</h1>
+        <p class="muted">Контрольная страница для проверки фильтра рекламы, фокуса, курсора, касаний,
+            поиска, диалогов, возврата и плеера. Лишние рекламные блоки должны исчезать.</p>
+        <div id="dynamicSlot"></div>
+        <div class="grid" id="catalogGrid"></div>
+    </section>
+
+    <section id="cardView" class="view hidden">
+        <div class="card-head">
+            <div>
+                <h1>Тестовый фильм</h1>
+                <p class="muted">Карточка фильма. Запуск основного видео — только по действию пользователя.</p>
+                <div class="card-actions">
+                    <button class="btn" id="backToCatalog">← В каталог</button>
+                    <button class="btn primary" id="watchButton">Смотреть</button>
+                    <button class="btn" id="failPlayer">Сбой плеера</button>
+                </div>
+            </div>
+        </div>
+        <div id="player" class="player" data-kino-player>
+            <div class="video-surface" id="videoSurface" data-kino-video-surface>
+                <video id="mainVideo" data-kino-main-video src="main.mp4" preload="metadata" playsinline></video>
+                <div class="preroll-overlay hidden" id="preroll">
+                    <video id="adVideo" src="ad.mp4" muted playsinline preload="none"></video>
+                    <div class="preroll-shade">
+                        <div class="preroll-label">Реклама <span id="adCounter">1/2</span></div>
+                        <div class="preroll-note">Имитированный преролл · <span id="adCountdown">3</span> с</div>
+                    </div>
+                </div>
+                <div class="panel hidden" id="videoPanel" data-kino-controls>
+                    <button class="ctrl" id="panelPlay">Играть</button>
+                    <button class="ctrl" id="panelBack">-10 с</button>
+                    <button class="ctrl" id="panelForward">+10 с</button>
+                    <button class="ctrl" id="panelFullscreen">Во весь экран</button>
+                    <span id="timeLabel">0:00 / 0:12</span>
+                </div>
+            </div>
+        </div>
+        <p class="muted" id="playerHint">Одиночное касание по видео показывает или скрывает панель.
+            Двойное касание у левого/правого края перематывает на 10 секунд.</p>
+    </section>
+</main>
+
+<div class="search-dialog hidden" id="searchDialog" role="dialog" aria-modal="true" aria-label="Поиск">
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <strong>Поиск</strong>
+            <button class="btn" id="closeSearch" data-kino-close aria-label="Закрыть">×</button>
+        </div>
+        <input id="searchInput" type="search" placeholder="Поиск по каталогу" autocomplete="off">
+        <div class="results" id="searchResults"></div>
+        <div class="empty hidden" id="searchEmpty" data-kino-empty>Ничего не найдено</div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    var body = document.body;
+    var catalogView = document.getElementById('catalogView');
+    var cardView = document.getElementById('cardView');
+    var grid = document.getElementById('catalogGrid');
+    var dynamicSlot = document.getElementById('dynamicSlot');
+    var preroll = document.getElementById('preroll');
+    var adCounter = document.getElementById('adCounter');
+    var adCountdown = document.getElementById('adCountdown');
+    var mainVideo = document.getElementById('mainVideo');
+    var videoSurface = document.getElementById('videoSurface');
+    var panel = document.getElementById('videoPanel');
+    var panelPlay = document.getElementById('panelPlay');
+    var timeLabel = document.getElementById('timeLabel');
+    var searchDialog = document.getElementById('searchDialog');
+    var searchInput = document.getElementById('searchInput');
+    var searchResults = document.getElementById('searchResults');
+    var searchEmpty = document.getElementById('searchEmpty');
+    var preRollTimer = null;
+    var panelTimer = null;
+    var searchTimer = null;
+    var dynamicAdded = false;
+
+    function refreshKino() {
+        try { if (window.__kino && window.__kino.refresh) window.__kino.refresh(); } catch (e) { /* ignore */ }
+    }
+
+    function formatTime(sec) {
+        if (!isFinite(sec) || sec < 0) sec = 0;
+        var s = Math.floor(sec);
+        return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+    }
+
+    function updateTimeLabel() {
+        timeLabel.textContent = formatTime(mainVideo.currentTime) + ' / ' + formatTime(mainVideo.duration || 12);
+    }
+
+    // Каталог: достаточно карточек для вертикальной прокрутки.
+    for (var i = 1; i <= 18; i++) {
+        (function (n) {
+            var b = document.createElement('button');
+            b.className = 'card';
+            b.setAttribute('data-kino-id', 'card-' + n);
+            b.innerHTML = 'Фильм ' + n + '<small>Карточка контрольного каталога</small>';
+            b.addEventListener('click', function () { openCard(); });
+            grid.appendChild(b);
+        })(i);
+    }
+
+    // Динамическая вставка: рекламный баннер должен скрываться, обычный блок — оставаться.
+    function addDynamic() {
+        var wrap = document.createElement('div');
+        wrap.className = 'dynamic-wrap';
+        var ad = document.createElement('div');
+        ad.className = 'ad-banner';
+        ad.setAttribute('data-kino-ad', 'dynamic');
+        ad.textContent = 'РЕКЛАМА · динамический баннер';
+        var good = document.createElement('div');
+        good.className = 'dynamic-good';
+        good.setAttribute('data-kino-id', 'dynamic-good');
+        good.textContent = 'Динамический полезный блок (не реклама)';
+        wrap.appendChild(ad);
+        wrap.appendChild(good);
+        dynamicSlot.appendChild(wrap);
+        dynamicAdded = true;
+        refreshKino();
+    }
+    document.getElementById('addDynamic').addEventListener('click', addDynamic);
+    setTimeout(function () { if (!dynamicAdded) addDynamic(); }, 1500);
+
+    // Переключение видов каталог/карточка с историей для проверки Back.
+    function applyView(view) {
+        var isCard = view === 'card';
+        body.setAttribute('data-kino-page', isCard ? 'card' : 'catalog');
+        cardView.classList.toggle('hidden', !isCard);
+        catalogView.classList.toggle('hidden', isCard);
+        if (isCard) {
+            hidePanel();
+            refreshKino();
+        } else {
+            refreshKino();
+        }
+    }
+
+    function isCardLocation() {
+        return location.search.indexOf('view=card') !== -1 || location.hash === '#card';
+    }
+
+    function openCard() {
+        closeSearch();
+        if (isCardLocation()) {
+            applyView('card');
+            return;
+        }
+        // Полная навигация по локальному asset создаёт запись истории WebView,
+        // чтобы проверить Back, возврат контекста и повтор загрузки карточки.
+        location.href = 'ads.html?view=card';
+    }
+
+    function showCatalogWithHistory() {
+        if (!isCardLocation()) return;
+        location.href = 'ads.html';
+    }
+
+    document.getElementById('openCard').addEventListener('click', openCard);
+    document.getElementById('backToCatalog').addEventListener('click', showCatalogWithHistory);
+
+    // Поиск: диалог, пустой результат, закрытие по кнопке/Escape/Back.
+    function openSearch() {
+        searchDialog.classList.remove('hidden');
+        searchInput.value = '';
+        searchResults.innerHTML = '';
+        searchEmpty.classList.add('hidden');
+        try { searchInput.focus(); } catch (e) { /* ignore */ }
+        refreshKino();
+    }
+
+    function closeSearch() {
+        if (searchDialog.classList.contains('hidden')) return;
+        searchDialog.classList.add('hidden');
+        searchInput.value = '';
+        searchResults.innerHTML = '';
+        searchEmpty.classList.add('hidden');
+        refreshKino();
+    }
+
+    document.getElementById('openSearch').addEventListener('click', openSearch);
+    document.getElementById('closeSearch').addEventListener('click', closeSearch);
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && !searchDialog.classList.contains('hidden')) closeSearch();
+    });
+
+    function renderSearch(query) {
+        var q = (query || '').trim();
+        searchResults.innerHTML = '';
+        searchEmpty.classList.add('hidden');
+        if (!q) { refreshKino(); return; }
+        if (q.toLowerCase() === 'шрек' || q.toLowerCase() === 'нет' || q.toLowerCase() === 'пусто') {
+            searchEmpty.classList.remove('hidden');
+            refreshKino();
+            return;
+        }
+        var result = document.createElement('button');
+        result.className = 'btn result';
+        result.setAttribute('data-kino-result', '1');
+        result.setAttribute('data-kino-id', 'search-result');
+        result.textContent = 'Найдено: ' + q + ' — открыть карточку';
+        result.addEventListener('click', function () {
+            closeSearch();
+            openCard();
+        });
+        searchResults.appendChild(result);
+        refreshKino();
+    }
+
+    searchInput.addEventListener('input', function () {
+        if (searchTimer) clearTimeout(searchTimer);
+        var value = searchInput.value;
+        searchTimer = setTimeout(function () { searchTimer = null; renderSearch(value); }, 220);
+    });
+
+    // Плеер: преролл и основной ролик.
+    function prerollHidden() {
+        try {
+            var cs = window.getComputedStyle(preroll);
+            return cs.display === 'none' || cs.visibility === 'hidden' || preroll.classList.contains('kino-ad-hidden');
+        } catch (e) { return false; }
+    }
+
+    function clearPanelTimer() {
+        if (panelTimer) { clearTimeout(panelTimer); panelTimer = null; }
+    }
+
+    function showPanel(autoHide) {
+        panel.classList.remove('hidden');
+        clearPanelTimer();
+        if (autoHide) panelTimer = setTimeout(hidePanel, 3000);
+    }
+
+    function hidePanel() {
+        clearPanelTimer();
+        panel.classList.add('hidden');
+    }
+
+    function togglePanel() {
+        if (panel.classList.contains('hidden')) showPanel(true);
+        else hidePanel();
+    }
+
+    function startMainVideo() {
+        preroll.classList.add('hidden');
+        if (preRollTimer) { clearTimeout(preRollTimer); preRollTimer = null; }
+        var p = mainVideo.play();
+        if (p && p.catch) p.catch(function () { /* пользователь может нажать Играть */ });
+        showPanel(true);
+        updateTimeLabel();
+        refreshKino();
+    }
+
+    function playPrerollThenMain() {
+        preroll.classList.remove('hidden');
+        adCounter.textContent = '1/2';
+        var left = 3;
+        adCountdown.textContent = String(left);
+        if (preRollTimer) clearTimeout(preRollTimer);
+        // Если косметический фильтр скрыл оверлей, основной контент стартует сразу.
+        requestAnimationFrame(function () {
+            if (prerollHidden()) {
+                startMainVideo();
+                return;
+            }
+            preRollTimer = setInterval(function () {
+                if (prerollHidden()) {
+                    clearInterval(preRollTimer);
+                    preRollTimer = null;
+                    startMainVideo();
+                    return;
+                }
+                left--;
+                if (left <= 0) {
+                    clearInterval(preRollTimer);
+                    preRollTimer = null;
+                    startMainVideo();
+                } else {
+                    adCounter.textContent = left === 2 ? '2/2' : '2/2';
+                    adCountdown.textContent = String(left);
+                }
+            }, 1000);
+        });
+    }
+
+    document.getElementById('watchButton').addEventListener('click', function () {
+        body.removeAttribute('data-kino-player-unavailable');
+        playPrerollThenMain();
+    });
+
+    document.getElementById('failPlayer').addEventListener('click', function () {
+        body.setAttribute('data-kino-player-unavailable', 'true');
+        try { mainVideo.dispatchEvent(new Event('error')); } catch (e) { /* ignore */ }
+        refreshKino();
+    });
+
+    videoSurface.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('button, input, a, [data-kino-controls]')) return;
+        togglePanel();
+    });
+
+    panelPlay.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (mainVideo.paused) {
+            var p = mainVideo.play();
+            if (p && p.catch) p.catch(function () { /* ignore */ });
+        } else {
+            mainVideo.pause();
+        }
+        clearPanelTimer();
+    });
+    document.getElementById('panelBack').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        mainVideo.currentTime = Math.max(0, mainVideo.currentTime - 10);
+        clearPanelTimer();
+    });
+    document.getElementById('panelForward').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        mainVideo.currentTime = Math.min(isFinite(mainVideo.duration) ? mainVideo.duration : 12, mainVideo.currentTime + 10);
+        clearPanelTimer();
+    });
+    document.getElementById('panelFullscreen').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        try {
+            if (mainVideo.requestFullscreen) mainVideo.requestFullscreen();
+            else if (mainVideo.webkitRequestFullscreen) mainVideo.webkitRequestFullscreen();
+            else if (mainVideo.webkitEnterFullscreen) mainVideo.webkitEnterFullscreen();
+        } catch (e) { /* ignore */ }
+        clearPanelTimer();
+    });
+
+    mainVideo.addEventListener('play', function () {
+        panelPlay.textContent = 'Пауза';
+        refreshKino();
+    });
+    mainVideo.addEventListener('pause', function () {
+        panelPlay.textContent = 'Играть';
+        refreshKino();
+    });
+    mainVideo.addEventListener('loadedmetadata', updateTimeLabel);
+    mainVideo.addEventListener('timeupdate', updateTimeLabel);
+    mainVideo.addEventListener('error', function () { refreshKino(); });
+
+    // Сценарий сбоя сети: переход на отсутствующий локальный файл.
+    document.getElementById('simulateError').addEventListener('click', function () {
+        location.href = 'missing.html';
+    });
+
+    updateTimeLabel();
+    applyView(isCardLocation() ? 'card' : 'catalog');
+    refreshKino();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Kino" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kino_background</item>
+        <item name="android:colorAccent">@color/kino_accent</item>
+        <item name="android:colorPrimary">@color/kino_surface</item>
+        <item name="android:colorPrimaryDark">@color/kino_background</item>
+        <item name="android:textColorPrimary">@color/kino_text</item>
+        <item name="android:textColorSecondary">@color/kino_muted</item>
+        <item name="android:navigationBarColor">@color/kino_background</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
+    <style name="KinoBarButton">
+        <item name="android:layout_height">@dimen/touch_target</item>
+        <item name="android:minHeight">@dimen/touch_target</item>
+        <item name="android:minWidth">@dimen/button_min_width</item>
+        <item name="android:paddingLeft">@dimen/button_padding_horizontal</item>
+        <item name="android:paddingRight">@dimen/button_padding_horizontal</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:background">@drawable/bg_bar_button</item>
+        <item name="android:textColor">@color/bar_button_text</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+</resources>

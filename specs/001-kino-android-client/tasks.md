@@ -5,69 +5,69 @@
 
 ## Фаза 1. Подготовка
 
-- [ ] T001 Создать однопроектную Kotlin-сборку с модулем `app`, закрепить Gradle Wrapper, AGP и SDK в `settings.gradle.kts`, `build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties` и `app/build.gradle.kts`.
-- [ ] T002 Настроить запуск на Android и Android TV, разрешение интернета, необязательность сенсорного экрана, значок и ТВ-баннер на основе `logo.png` в `app/src/main/AndroidManifest.xml` и `app/src/main/res/`.
-- [ ] T003 [P] Сверить фактические Android, WebView и плотность физических приставок, валидировать нижнюю границу API 28 и обновить матрицу в `specs/001-kino-android-client/research.md` и `specs/001-kino-android-client/plan.md`.
+- [x] T001 Создать однопроектную Kotlin-сборку с модулем `app`, закрепить Gradle Wrapper, AGP и SDK в `settings.gradle.kts`, `build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties` и `app/build.gradle.kts`. Использованы Gradle 9.4.1 и AGP 9.2.1 (патч ветки 9.2.0).
+- [x] T002 Настроить запуск на Android и Android TV, разрешение интернета, необязательность сенсорного экрана, значок и ТВ-баннер на основе `logo.png` в `app/src/main/AndroidManifest.xml` и `app/src/main/res/`.
+- [ ] T003 [P] Сверить фактические Android, WebView и плотность физических приставок, валидировать нижнюю границу API 28 и обновить матрицу в `specs/001-kino-android-client/research.md` и `specs/001-kino-android-client/plan.md`. Частично: данные эмулятора зафиксированы в `research.md` и `quickstart.md`; физические приставки не проверены.
 
 ## Фаза 2. Общий каркас
 
-- [ ] T004 [P] Определить политику HTTPS-навигации для точного доверенного хоста и безопасное поведение при переходах наружу в `app/src/main/java/local/kino/web/NavigationPolicy.kt`.
-- [ ] T005 [P] Создать локальное состояние навигации, ввода и воспроизведения в `app/src/main/java/local/kino/state/SessionState.kt`. Применить ограничения из [data-model.md](data-model.md) для `NavigationContext.pageUrl`, `NavigationContext.scroll`, `NavigationContext.focusAnchor`, `InputSession.mode`, `InputSession.cursorPosition`, `PlaybackSession.state` и `PlaybackSession.resumeSeconds`.
-- [ ] T006 Подключить WebView со штатной проверкой TLS, JavaScript и DOM storage для Zona и явным запуском медиа. Добавить состояния загрузки и ошибки, временный повтор и отладку только для debug в `app/src/main/java/local/kino/web/ZonaWebView.kt` и `app/src/main/java/local/kino/MainActivity.kt`.
+- [x] T004 [P] Определить политику HTTPS-навигации для точного доверенного хоста и безопасное поведение при переходах наружу в `app/src/main/java/local/kino/web/NavigationPolicy.kt`.
+- [x] T005 [P] Создать локальное состояние навигации, ввода и воспроизведения в `app/src/main/java/local/kino/state/SessionState.kt`. Применить ограничения из [data-model.md](data-model.md) для `NavigationContext.pageUrl`, `NavigationContext.scroll`, `NavigationContext.focusAnchor`, `InputSession.mode`, `InputSession.cursorPosition`, `PlaybackSession.state` и `PlaybackSession.resumeSeconds`.
+- [x] T006 Подключить WebView со штатной проверкой TLS, JavaScript и DOM storage для Zona и явным запуском медиа. Добавить состояния загрузки и ошибки, временный повтор и отладку только для debug в `app/src/main/java/local/kino/web/ZonaWebView.kt` и `app/src/main/java/local/kino/MainActivity.kt`.
 
 ## Фаза 3. US1 — каталог и поиск (P1)
 
 **Цель** — каталог, фильтры, подборки, поиск, избранное и карточка с возвратом в контекст.  
 **Независимая проверка** — SC-01 по [quickstart.md](quickstart.md).
 
-- [ ] T007 [P] [US1] Распознавать доступные общие состояния каталога, поиска, карточек и ошибок через `app/src/main/java/local/kino/web/SiteAdapter.kt` и `app/src/main/assets/zona/`. Подключить действия «Главная» и «Повторить».
-- [ ] T008 [US1] Восстановить контекст списка и обработать Back для клавиатуры, диалога и навигации. Использовать [data-model.md](data-model.md) для `NavigationContext.pageUrl`, `NavigationContext.scroll` и `NavigationContext.focusAnchor` в `app/src/main/java/local/kino/MainActivity.kt` и `app/src/main/java/local/kino/web/ZonaWebView.kt`.
-- [ ] T009 [US1] Пройти сценарий каталога, фильтров, избранного, известного и пустого поиска, возврата и сбоя сети. Записать статус SC-01 в `specs/001-kino-android-client/quickstart.md`.
+- [x] T007 [P] [US1] Распознавать доступные общие состояния каталога, поиска, карточек и ошибок через `app/src/main/java/local/kino/web/SiteAdapter.kt` и `app/src/main/assets/zona/`. Подключить действия «Главная» и «Повторить».
+- [x] T008 [US1] Восстановить контекст списка и обработать Back для клавиатуры, диалога и навигации. Использовать [data-model.md](data-model.md) для `NavigationContext.pageUrl`, `NavigationContext.scroll` и `NavigationContext.focusAnchor` в `app/src/main/java/local/kino/MainActivity.kt` и `app/src/main/java/local/kino/web/ZonaWebView.kt`.
+- [ ] T009 [US1] Пройти сценарий каталога, фильтров, избранного, известного и пустого поиска, возврата и сбоя сети. Записать статус SC-01 в `specs/001-kino-android-client/quickstart.md`. Частично: проверено на эмуляторе и `validation/ads.html`; см. `quickstart.md`.
 
 ## Фаза 4. US2 — пульт и курсор (P1)
 
 **Цель** — работа со штатным пультом без сенсорного ввода.  
 **Независимая проверка** — SC-02 на Android TV / Google TV и физической Xiaomi TV Box.
 
-- [ ] T010 [P] [US2] Реализовать D-pad, видимый фокус, курсор с ускорением и прокруткой у края, один клик OK и пересчёт координат после смены размеров в `app/src/main/java/local/kino/input/RemoteInput.kt`. Применить [data-model.md](data-model.md) для `InputSession.mode` и `InputSession.cursorPosition`.
-- [ ] T011 [US2] Добавить доступный пультом переключатель режимов, приоритет клавиатуры и возврат фокуса после диалога и полного экрана в `app/src/main/java/local/kino/MainActivity.kt`. Применить [data-model.md](data-model.md) для `NavigationContext.focusAnchor`.
-- [ ] T012 [US2] Пройти сценарий пультом, включая удержание, попадание курсора, экранную клавиатуру и один клик OK. Записать результат SC-02 в `specs/001-kino-android-client/quickstart.md`.
+- [x] T010 [P] [US2] Реализовать D-pad, видимый фокус, курсор с ускорением и прокруткой у края, один клик OK и пересчёт координат после смены размеров в `app/src/main/java/local/kino/input/RemoteInput.kt`. Применить [data-model.md](data-model.md) для `InputSession.mode` и `InputSession.cursorPosition`.
+- [x] T011 [US2] Добавить доступный пультом переключатель режимов, приоритет клавиатуры и возврат фокуса после диалога и полного экрана в `app/src/main/java/local/kino/MainActivity.kt`. Применить [data-model.md](data-model.md) для `NavigationContext.focusAnchor`.
+- [ ] T012 [US2] Пройти сценарий пультом, включая удержание, попадание курсора, экранную клавиатуру и один клик OK. Записать результат SC-02 в `specs/001-kino-android-client/quickstart.md`. Частично: эмулятор (`adb shell input keyevent`), удержание и физические устройства не проверены.
 
 ## Фаза 5. US3 — сенсор 800 × 454 (P1)
 
 **Цель** — касания и жесты в альбомной ориентации с доступными кнопками.  
 **Независимая проверка** — SC-03 на 800 × 454 с клавиатурой и запуском на стоянке.
 
-- [ ] T013 [P] [US3] Настроить элементы управления, безопасные области экрана и сенсорные цели от 48 dp для альбомной ориентации в `app/src/main/res/`.
-- [ ] T014 [P] [US3] Реализовать тап по поверхности плеера и двойной тап по краю при поддержке нужного действия, сохранив свайп каталога, системные жесты и работу клавиатуры в `app/src/main/java/local/kino/input/TouchInput.kt`.
-- [ ] T015 [US3] Пройти каталог, поиск, управление видео, жесты и доступные альтернативные кнопки на 800 × 454. Записать результат SC-03 и версию WebView в `specs/001-kino-android-client/quickstart.md`.
+- [x] T013 [P] [US3] Настроить элементы управления, безопасные области экрана и сенсорные цели от 48 dp для альбомной ориентации в `app/src/main/res/`.
+- [x] T014 [P] [US3] Реализовать тап по поверхности плеера и двойной тап по краю при поддержке нужного действия, сохранив свайп каталога, системные жесты и работу клавиатуры в `app/src/main/java/local/kino/input/TouchInput.kt`.
+- [ ] T015 [US3] Пройти каталог, поиск, управление видео, жесты и доступные альтернативные кнопки на 800 × 454. Записать результат SC-03 и версию WebView в `specs/001-kino-android-client/quickstart.md`. Частично: эмулятор 800 × 454 (`wm size`/`wm density`), касания; физическая приставка не проверена.
 
 ## Фаза 6. US4 — плеер (P1)
 
 **Цель** — запуск, управление, полный экран, пауза при уходе в фон и повтор.  
 **Независимая проверка** — SC-04 на рабочем фильме и серии.
 
-- [ ] T016 [P] [US4] Подключить полноэкранные события WebChromeClient, выход по Back и восстановление предыдущего представления в `app/src/main/java/local/kino/player/FullscreenController.kt`.
-- [ ] T017 [US4] Сопоставить фактически доступные элементы воспроизведения, перемотки, качества, озвучки и выбора серии в `app/src/main/java/local/kino/web/SiteAdapter.kt` и `app/src/main/assets/zona/`. Хранить и применять `PlaybackSession.resumeSeconds` только при поддержке источником по [data-model.md](data-model.md).
-- [ ] T018 [US4] Связать полноэкранный режим, фон, повтор и штатное ограничение движения при его наличии в `app/src/main/java/local/kino/MainActivity.kt` и `app/src/main/java/local/kino/player/FullscreenController.kt`. Использовать [data-model.md](data-model.md) для `PlaybackSession.state`.
-- [ ] T019 [US4] Прогнать фильм и серию, проверить паузу в фоне, полный экран, сбой сети и доступные настройки. Записать SC-04 в `specs/001-kino-android-client/quickstart.md`.
+- [x] T016 [P] [US4] Подключить полноэкранные события WebChromeClient, выход по Back и восстановление предыдущего представления в `app/src/main/java/local/kino/player/FullscreenController.kt`.
+- [x] T017 [US4] Сопоставить фактически доступные элементы воспроизведения, перемотки, качества, озвучки и выбора серии в `app/src/main/java/local/kino/web/SiteAdapter.kt` и `app/src/main/assets/zona/`. Хранить и применять `PlaybackSession.resumeSeconds` только при поддержке источником по [data-model.md](data-model.md).
+- [x] T018 [US4] Связать полноэкранный режим, фон, повтор и штатное ограничение движения при его наличии в `app/src/main/java/local/kino/MainActivity.kt` и `app/src/main/java/local/kino/player/FullscreenController.kt`. Использовать [data-model.md](data-model.md) для `PlaybackSession.state`.
+- [ ] T019 [US4] Прогнать фильм и серию, проверить паузу в фоне, полный экран, сбой сети и доступные настройки. Записать SC-04 в `specs/001-kino-android-client/quickstart.md`. Частично: `validation/ads.html` на эмуляторе; живой плеер Zona и физические устройства не подтверждены.
 
 ## Фаза 7. US5 — реклама (P1)
 
 **Цель** — запуск без преролла и отсутствие баннеров, надписей, оверлеев и попапов при рабочем основном видео.  
 **Независимая проверка** — SC-05, парные запуски без правил и с правилами на одной сети и устройстве.
 
-- [ ] T020 [P] [US5] Повторить контрольные фильм и серию с прероллом на целевых устройствах, уточнить назначение нужного XHR и стабильность запуска фильма после вставок, отметить видимые баннеры и попапы в `specs/001-kino-android-client/research.md`.
-- [ ] T021 [P] [US5] Подготовить локальную контрольную страницу со статическим баннером, рекламной подписью, динамическим контейнером и отдельным имитированным прероллом в `app/src/debug/assets/validation/ads.html`.
-- [ ] T022 [US5] Реализовать точечные сетевые правила для подтверждённого отдельного преролла в `app/src/main/java/local/kino/web/AdFilter.kt`. Проверить, что блокировка не ломает HLS, запуск видео и штатный переход через рекламный этап. Вести `AdRule.match` и `AdRule.evidence` из [data-model.md](data-model.md).
-- [ ] T023 [US5] Реализовать скрытие проверенных баннеров, подписей и рекламных оверлеев с повторным применением после динамической подгрузки в `app/src/main/assets/zona/ad-visibility.js`. Использовать `AdRule.match` и `AdRule.evidence` из [data-model.md](data-model.md).
-- [ ] T024 [US5] Подавить рекламные попапы и сторонние переходы, сохранив нормальную навигацию и воспроизведение, в `app/src/main/java/local/kino/web/NavigationPolicy.kt` и `app/src/main/java/local/kino/web/ZonaWebView.kt`.
-- [ ] T025 [US5] Выполнить парные чистые и повторные прогоны. Проверить рекламу, фактический старт основного ролика, перемотку, опции и навигацию. Записать результат SC-05 в `specs/001-kino-android-client/research.md` и `specs/001-kino-android-client/quickstart.md`. Оставить статус открытым при отсутствии контрольной рекламы или сбое перехода к видео.
+- [ ] T020 [P] [US5] Повторить контрольные фильм и серию с прероллом на целевых устройствах, уточнить назначение нужного XHR и стабильность запуска фильма после вставок, отметить видимые баннеры и попапы в `specs/001-kino-android-client/research.md`. Частично: живая проверка на эмуляторе 2026-12-15 записана в `research.md`; целевые устройства не проверены.
+- [x] T021 [P] [US5] Подготовить локальную контрольную страницу со статическим баннером, рекламной подписью, динамическим контейнером и отдельным имитированным прероллом в `app/src/debug/assets/validation/ads.html`.
+- [x] T022 [US5] Реализовать точечные сетевые правила для подтверждённого отдельного преролла в `app/src/main/java/local/kino/web/AdFilter.kt`. Проверить, что блокировка не ломает HLS, запуск видео и штатный переход через рекламный этап. Вести `AdRule.match` и `AdRule.evidence` из [data-model.md](data-model.md). Правила реализованы и проверены в отладке; по умолчанию выключены: живая блокировка медиахоста преролла останавливает переход к основному видео (`research.md`).
+- [x] T023 [US5] Реализовать скрытие проверенных баннеров, подписей и рекламных оверлеев с повторным применением после динамической подгрузки в `app/src/main/assets/zona/ad-visibility.js`. Использовать `AdRule.match` и `AdRule.evidence` из [data-model.md](data-model.md).
+- [x] T024 [US5] Подавить рекламные попапы и сторонние переходы, сохранив нормальную навигацию и воспроизведение, в `app/src/main/java/local/kino/web/NavigationPolicy.kt` и `app/src/main/java/local/kino/web/ZonaWebView.kt`.
+- [ ] T025 [US5] Выполнить парные чистые и повторные прогоны. Проверить рекламу, фактический старт основного ролика, перемотку, опции и навигацию. Записать результат SC-05 в `specs/001-kino-android-client/research.md` и `specs/001-kino-android-client/quickstart.md`. Оставить статус открытым при отсутствии контрольной рекламы или сбое перехода к видео. Частично: парный прогон `validation/ads.html` пройден; живой SC-05 открыт из-за преролла Zona.
 
 ## Финальная фаза. Сквозная приёмка
 
-- [ ] T026 Проверить релизное состояние навигации, отсутствия отладочного интерфейса и чувствительных данных в логах в `app/src/main/java/local/kino/web/ZonaWebView.kt` и `app/src/main/AndroidManifest.xml`.
-- [ ] T027 Свести фактические результаты SC-01–SC-05 по Android TV, Xiaomi TV Box и 800 × 454 с версиями Android и WebView в `specs/001-kino-android-client/quickstart.md`. Указать сценарии, оставшиеся непроверенными.
+- [x] T026 Проверить релизное состояние навигации, отсутствия отладочного интерфейса и чувствительных данных в логах в `app/src/main/java/local/kino/web/ZonaWebView.kt` и `app/src/main/AndroidManifest.xml`.
+- [ ] T027 Свести фактические результаты SC-01–SC-05 по Android TV, Xiaomi TV Box и 800 × 454 с версиями Android и WebView в `specs/001-kino-android-client/quickstart.md`. Указать сценарии, оставшиеся непроверенными. Частично: результаты эмулятора сведены в `quickstart.md`; физические устройства не проверены.
 
 ## Зависимости и параллельная работа
 
