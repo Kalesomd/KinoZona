@@ -67,6 +67,10 @@ adb shell am start -n local.kino/.MainActivity --es validation_page ads.html --e
 adb shell am start -n local.kino/.MainActivity --ez enable_ad_network_rule true
 ```
 
+### Расширенное тестирование (UI, UX, стресс, разные устройства)
+
+Подробный отчёт с методикой, матрицей из пяти стендов (TV 1080p, 720p, 800 × 454 mdpi, Pixel 6 Android 17 / 16 KB pages, Android 9 / WebView 66), метриками отклика, результатами стресс-циклов и найденными исправлениями: [stress-ux-ui-report.md](stress-ux-ui-report.md). Итог: 217 из 218 автоматизированных проверок пройдено; исправлены пропуски нажатия «Пауза» из-за лишней перерисовки панели и скрытие поля поиска при большой клавиатуре в ландшафте (Pixel 6 и API 28). Физические устройства по-прежнему не проверялись.
+
 ### Проверка release-сборки (T026)
 
 - `./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug` завершились успешно; 12 модульных тестов прошли, lint — 0 ошибок.

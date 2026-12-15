@@ -73,6 +73,19 @@
         display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px;
     }
     .dialog-box { width: 560px; max-width: 100%; background: #18202d; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+    .search-dialog { overflow-y: auto; }
+    @media (max-height: 170px) {
+        .search-dialog { padding: 2px 6px; }
+        .dialog-head { display: none; }
+        .dialog-box { padding: 4px 6px; }
+        .results { margin-top: 4px; }
+        .empty { margin-top: 4px; padding: 6px 8px; }
+    }
+    .search-dialog.compact { padding: 2px 6px; }
+    .search-dialog.compact .dialog-head { display: none; }
+    .search-dialog.compact .dialog-box { padding: 4px 6px; }
+    .search-dialog.compact .results { margin-top: 4px; }
+    .search-dialog.compact .empty { margin-top: 4px; padding: 6px 8px; }
     .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
     #searchInput {
         width: 100%; min-height: 48px; font-size: 16px; padding: 8px 10px;
@@ -266,12 +279,28 @@
     document.getElementById('backToCatalog').addEventListener('click', showCatalogWithHistory);
 
     // Поиск: диалог, пустой результат, закрытие по кнопке/Escape/Back.
+    function updateSearchLayout() {
+        var compact = window.innerHeight < 185;
+        searchDialog.classList.toggle('compact', compact);
+        if (!searchDialog.classList.contains('hidden')) {
+            try { searchDialog.scrollTop = 0; } catch (e) { /* ignore */ }
+        }
+    }
+    window.addEventListener('resize', updateSearchLayout);
+    searchInput.addEventListener('focus', function () {
+        setTimeout(updateSearchLayout, 50);
+        setTimeout(updateSearchLayout, 220);
+    });
+
     function openSearch() {
         searchDialog.classList.remove('hidden');
         searchInput.value = '';
         searchResults.innerHTML = '';
         searchEmpty.classList.add('hidden');
+        updateSearchLayout();
         try { searchInput.focus(); } catch (e) { /* ignore */ }
+        setTimeout(updateSearchLayout, 50);
+        setTimeout(updateSearchLayout, 220);
         refreshKino();
     }
 

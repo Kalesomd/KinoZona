@@ -109,6 +109,8 @@ class MainActivity : Activity() {
     private var errorVisible = false
     private var errorKind = ErrorKind.NONE
     private var imeVisible = false
+    private var imeCompactChrome = false
+    private var legacyStableBottom = 0
     private var playerBarVisible = false
     private var emptyBannerDismissed = false
     private var drivingRestricted = false
@@ -558,20 +560,27 @@ class MainActivity : Activity() {
             root.setOnApplyWindowInsetsListener { v, insets ->
                 val fullscreen = ::fullscreenController.isInitialized && fullscreenController.isFullscreen()
                 val ime = insets.getInsets(WindowInsets.Type.ime())
-                imeVisible = insets.isVisible(WindowInsets.Type.ime())
+                val imeShown = insets.isVisible(WindowInsets.Type.ime())
+                imeVisible = imeShown
+                var availableHeight: Int
                 if (fullscreen) {
                     v.setPadding(0, 0, 0, ime.bottom)
+                    availableHeight = v.height - ime.bottom
                 } else {
                     val bars = insets.getInsets(
                         WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
                     )
-                    v.setPadding(
-                        bars.left,
-                        bars.top,
-                        bars.right,
-                        maxOf(bars.bottom, ime.bottom)
-                    )
+                    val bottom = maxOf(bars.bottom, ime.bottom)
+                    v.setPadding(bars.left, bars.top, bars.right, bottom)
+                    availableHeight = v.height - bars.top - bottom
                 }
+                // На очень низком окне (телефон в ландшафте с большой клавиатурой)
+                // прячем верхнюю панель, чтобы полю ввода и диалогу хватало места.
+                val compact = imeShown && !fullscreen &&
+                    availableHeight < (COMPACT_IME_HEIGHT_DP * resources.displayMetrics.density)
+                val compactChanged = compact != imeCompactChrome
+                imeCompactChrome = compact
+                if (compactChanged && ::topBar.isInitialized) updateChromeVisibility()
                 if (::remoteInput.isInitialized) remoteInput.onContainerResized()
                 WindowInsets.CONSUMED
             }
@@ -579,12 +588,48 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             root.setOnApplyWindowInsetsListener { _, insets ->
                 @Suppress("DEPRECATION")
-                val ime = insets.systemWindowInsetBottom - insets.stableInsetBottom
-                imeVisible = ime > 0
+                legacyStableBottom = insets.stableInsetBottom
+                root.post { updateLegacyWindowState() }
                 insets
+            }
+            root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    root.post { updateLegacyWindowState() }
+                }
             }
         }
         root.requestApplyInsets()
+    }
+
+    /**
+     * API 28–29: окно сжимается клавиатурой через adjustResize, а inset клавиатуры
+     * может не приходить. Определяем клавиатуру по нижней области экрана вне окна
+     * и на низком экране прячем шапку, чтобы полю ввода хватало места.
+     */
+    private fun updateLegacyWindowState() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
+        if (!::root.isInitialized || !::topBar.isInitialized) return
+        val dm = resources.displayMetrics
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        val gap = dm.heightPixels - (loc[1] + root.height) - legacyStableBottom
+        val ime = gap > (60f * dm.density).toInt()
+        val fullscreen = ::fullscreenController.isInitialized && fullscreenController.isFullscreen()
+        val availableDp = root.height / dm.density
+        val compact = ime && !fullscreen && availableDp < COMPACT_IME_HEIGHT_DP
+        var changed = false
+        if (ime != imeVisible) {
+            imeVisible = ime
+            changed = true
+        }
+        if (compact != imeCompactChrome) {
+            imeCompactChrome = compact
+            changed = true
+        }
+        if (changed && ::remoteInput.isInitialized) {
+            updateChromeVisibility()
+            remoteInput.onContainerResized()
+        }
     }
 
     // ---------- Сетевые состояния ----------
@@ -757,8 +802,10 @@ class MainActivity : Activity() {
 
     private fun updateChromeVisibility() {
         val fullscreen = ::fullscreenController.isInitialized && fullscreenController.isFullscreen()
-        topBar.visibility = if (fullscreen) View.GONE else View.VISIBLE
-        bottomBar.visibility = if (!fullscreen && playerBarVisible) View.VISIBLE else View.GONE
+        val topWanted = if (fullscreen || imeCompactChrome) View.GONE else View.VISIBLE
+        if (topBar.visibility != topWanted) topBar.visibility = topWanted
+        val bottomWanted = if (!fullscreen && playerBarVisible) View.VISIBLE else View.GONE
+        if (bottomBar.visibility != bottomWanted) bottomBar.visibility = bottomWanted
     }
 
     private fun updatePlayerBar() {
@@ -767,14 +814,19 @@ class MainActivity : Activity() {
             state == PlaybackState.PAUSED
         playerBarVisible = active && !errorVisible
         updateChromeVisibility()
-        playPauseButton.text = getString(
+        // Не переписываем тексты и состояния кнопок без изменения: ежесекундные
+        // отчёты плеера о позиции не должны дёргать разметку панели.
+        val wantedText = getString(
             if (state == PlaybackState.PLAYING || state == PlaybackState.LOADING) R.string.player_pause
             else R.string.player_play
         )
-        playPauseButton.isEnabled = active && playbackSession.controllable && !drivingRestricted
-        seekBackButton.isEnabled = active && playbackSession.canSeek && !drivingRestricted
-        seekForwardButton.isEnabled = active && playbackSession.canSeek && !drivingRestricted
-        fullscreenButton.isEnabled = active
+        if (playPauseButton.text.toString() != wantedText) playPauseButton.text = wantedText
+        val playEnabled = active && playbackSession.controllable && !drivingRestricted
+        if (playPauseButton.isEnabled != playEnabled) playPauseButton.isEnabled = playEnabled
+        val seekEnabled = active && playbackSession.canSeek && !drivingRestricted
+        if (seekBackButton.isEnabled != seekEnabled) seekBackButton.isEnabled = seekEnabled
+        if (seekForwardButton.isEnabled != seekEnabled) seekForwardButton.isEnabled = seekEnabled
+        if (fullscreenButton.isEnabled != active) fullscreenButton.isEnabled = active
     }
 
     private fun showError(message: String, kind: ErrorKind) {
@@ -1098,5 +1150,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val MAX_NAV_CONTEXTS = 20
+        private const val COMPACT_IME_HEIGHT_DP = 200f
     }
 }
