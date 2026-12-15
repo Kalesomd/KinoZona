@@ -533,15 +533,17 @@ class RemoteInput(
     }
 
     companion object {
-        private const val BASE_SPEED_DP = 200f
-        private const val MAX_SPEED_DP = 900f
+        private const val BASE_SPEED_DP = 165f
+        private const val MAX_SPEED_DP = 600f
         private const val HOLD_RAMP_SECONDS = 1.0f
-        private const val ACCEL_TAU = 0.09f
-        private const val DECEL_TAU = 0.08f
-        private const val STOP_THRESHOLD_DP = 4f
+        private const val ACCEL_TAU = 0.05f
+        // Короткая инерция: после отпускания указатель останавливается за ~0.1 с
+        // (докат не более ~15 dp на максимальной скорости), чтобы не перескакивать цель.
+        private const val DECEL_TAU = 0.025f
+        private const val STOP_THRESHOLD_DP = 8f
         private const val TAP_IMPULSE_WINDOW_SEC = 0.055f
-        private const val TAP_GLIDE_DISTANCE_DP = 11f
-        private const val TAP_GLIDE_TAU = 0.09f
-        private const val SCROLL_FLUSH_INTERVAL_MS = 28L
+        private const val TAP_GLIDE_DISTANCE_DP = 8f
+        private const val TAP_GLIDE_TAU = 0.05f
+        private const val SCROLL_FLUSH_INTERVAL_MS = 24L
     }
 }

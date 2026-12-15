@@ -2,7 +2,6 @@ package local.kino
 
 import android.content.Context
 import android.content.pm.PackageManager
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -21,6 +20,11 @@ import kotlin.math.roundToInt
  */
 object DisplayScale {
     private const val TV_REFERENCE_HEIGHT_DP = 540f
+    // Виртуальный desktop-вьюпорт для ТВ: при ширине >= 1536 CSS сайт Zona
+    // включает сетку 2xl:grid-cols-5 (пять фильмов в ряд), а на 1600×900
+    // помещаются шапка, фильтры и полный первый ряд из пяти карточек.
+    private const val TV_WEB_TARGET_WIDTH_CSS = 1600f
+    private const val TV_MIN_WEB_HEIGHT_PX = 600
 
     fun isTelevision(context: Context): Boolean {
         val pm = context.packageManager
@@ -46,14 +50,21 @@ object DisplayScale {
         )
     }
 
-    /** Чистая функция: процент initialScale WebView или 0, если масштаб системный. */
-    fun computeWebInitialScalePercent(uiDensity: Float, systemDensity: Float): Int {
-        if (abs(uiDensity - systemDensity) < 0.001f) return 0
-        return (uiDensity * 100f).roundToInt().coerceIn(25, 400)
+    /**
+     * Чистая функция: процент initialScale WebView для ТВ или 0 для обычных
+     * устройств. На ТВ масштаб всегда приводит ширину CSS-вьюпорта к 1600 CSS px
+     * (100% = 1 CSS px на физический px, как в WebView.setInitialScale).
+     */
+    fun computeWebInitialScalePercent(screenWidthPx: Int, television: Boolean): Int {
+        if (!television || screenWidthPx <= 0) return 0
+        return (screenWidthPx / TV_WEB_TARGET_WIDTH_CSS * 100f).roundToInt().coerceIn(25, 400)
     }
 
     fun webInitialScalePercent(context: Context): Int {
         val dm = context.resources.displayMetrics
-        return computeWebInitialScalePercent(uiDensity(context), dm.density)
+        if (!isTelevision(context)) return 0
+        val minSide = min(dm.widthPixels, dm.heightPixels)
+        if (minSide < TV_MIN_WEB_HEIGHT_PX) return 0
+        return computeWebInitialScalePercent(max(dm.widthPixels, dm.heightPixels), true)
     }
 }
