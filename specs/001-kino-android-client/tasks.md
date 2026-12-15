@@ -7,7 +7,7 @@
 
 - [x] T001 Создать однопроектную Kotlin-сборку с модулем `app`, закрепить Gradle Wrapper, AGP и SDK в `settings.gradle.kts`, `build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties` и `app/build.gradle.kts`. Использованы Gradle 9.4.1 и AGP 9.2.1 (патч ветки 9.2.0).
 - [x] T002 Настроить запуск на Android и Android TV, разрешение интернета, необязательность сенсорного экрана, значок и ТВ-баннер на основе `logo.png` в `app/src/main/AndroidManifest.xml` и `app/src/main/res/`.
-- [ ] T003 [P] Сверить фактические Android, WebView и плотность физических приставок, валидировать нижнюю границу API 28 и обновить матрицу в `specs/001-kino-android-client/research.md` и `specs/001-kino-android-client/plan.md`. Частично: данные эмулятора зафиксированы в `research.md` и `quickstart.md`; физические приставки не проверены.
+- [ ] T003 [P] Сверить фактические Android, WebView и плотность физических приставок, валидировать нижнюю границу API 28 и обновить матрицу в `specs/001-kino-android-client/research.md` и `specs/001-kino-android-client/plan.md`. Частично: данные эмулятора зафиксированы в `research.md` и `quickstart.md`; на AVD API 28 (WebView 66) оболочка и validation работают, живой сайт требует обновлённого WebView; физические приставки не проверены.
 
 ## Фаза 2. Общий каркас
 

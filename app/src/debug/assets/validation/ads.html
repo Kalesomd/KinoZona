@@ -52,11 +52,11 @@
     .card-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
     .card-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
     .player { position: relative; width: 100%; max-width: 640px; margin: 12px auto 0; background: #000; border: 1px solid #263244; border-radius: 8px; overflow: hidden; }
-    .video-surface { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; }
-    video#mainVideo { width: 100%; height: 100%; display: block; background: #000; }
-    .preroll-overlay { position: absolute; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; z-index: 3; }
+    .video-surface { position: relative; width: 100%; height: 0; padding-top: 56.25%; background: #000; }
+    video#mainVideo { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; background: #000; }
+    .preroll-overlay { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #000; display: flex; align-items: center; justify-content: center; z-index: 3; }
     .preroll-overlay video { width: 100%; height: 100%; object-fit: cover; opacity: .75; }
-    .preroll-shade { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(0,0,0,.45); }
+    .preroll-shade { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,.45); }
     .preroll-label { font-size: 22px; font-weight: 700; color: #ffd54f; }
     .preroll-note { font-size: 14px; color: #fff; }
     .panel {
@@ -69,10 +69,10 @@
     #timeLabel { margin-left: auto; padding: 0 8px; color: #b0bec5; font-size: 13px; white-space: nowrap; }
     .player-actions { max-width: 640px; margin: 10px auto 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .search-dialog {
-        position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.65);
+        position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; background: rgba(0,0,0,.65);
         display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px;
     }
-    .dialog-box { width: min(560px, 100%); background: #18202d; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+    .dialog-box { width: 560px; max-width: 100%; background: #18202d; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
     .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
     #searchInput {
         width: 100%; min-height: 48px; font-size: 16px; padding: 8px 10px;
@@ -363,30 +363,29 @@
         var left = 3;
         adCountdown.textContent = String(left);
         if (preRollTimer) clearTimeout(preRollTimer);
-        // Если косметический фильтр скрыл оверлей, основной контент стартует сразу.
-        requestAnimationFrame(function () {
+        // Синхронная проверка в обработчике жеста: если фильтр скрыл оверлей,
+        // основной ролик стартует сразу, не дожидаясь таймера.
+        if (prerollHidden()) {
+            startMainVideo();
+            return;
+        }
+        preRollTimer = setInterval(function () {
             if (prerollHidden()) {
+                clearInterval(preRollTimer);
+                preRollTimer = null;
                 startMainVideo();
                 return;
             }
-            preRollTimer = setInterval(function () {
-                if (prerollHidden()) {
-                    clearInterval(preRollTimer);
-                    preRollTimer = null;
-                    startMainVideo();
-                    return;
-                }
-                left--;
-                if (left <= 0) {
-                    clearInterval(preRollTimer);
-                    preRollTimer = null;
-                    startMainVideo();
-                } else {
-                    adCounter.textContent = left === 2 ? '2/2' : '2/2';
-                    adCountdown.textContent = String(left);
-                }
-            }, 1000);
-        });
+            left--;
+            if (left <= 0) {
+                clearInterval(preRollTimer);
+                preRollTimer = null;
+                startMainVideo();
+            } else {
+                adCounter.textContent = '2/2';
+                adCountdown.textContent = String(left);
+            }
+        }, 1000);
     }
 
     document.getElementById('watchButton').addEventListener('click', function () {
