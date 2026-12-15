@@ -102,6 +102,11 @@ class ZonaWebView @JvmOverloads constructor(
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             if (!filterEnabled) return null
             val url = request.url?.toString()
+            val vastRule = AdFilter.shouldRewriteVast(url)
+            if (vastRule != null) {
+                if (debug) Log.i(TAG, "ad-vast-empty rule=${vastRule.id} host=${NavigationPolicy.hostForLog(url)}")
+                return emptyVastResponse()
+            }
             val rule = AdFilter.shouldBlock(url, experimentalAdRules) ?: return null
             if (debug) Log.i(TAG, "ad-blocked rule=${rule.id} host=${NavigationPolicy.hostForLog(url)}")
             return blockedResponse()
@@ -250,6 +255,23 @@ class ZonaWebView @JvmOverloads constructor(
             webView.evaluateJavascript(script + "\n;true;") { next() }
         }
         next()
+    }
+
+    private fun emptyVastResponse(): WebResourceResponse {
+        val headers = HashMap<String, String>()
+        headers["Content-Type"] = "application/xml"
+        headers["Access-Control-Allow-Origin"] = "*"
+        headers["Access-Control-Allow-Headers"] = "*"
+        headers["Cache-Control"] = "no-store"
+        val body = AdFilter.EMPTY_VAST_XML.toByteArray(Charsets.UTF_8)
+        return WebResourceResponse(
+            "application/xml",
+            "utf-8",
+            200,
+            "OK",
+            headers,
+            ByteArrayInputStream(body)
+        )
     }
 
     private fun blockedResponse(): WebResourceResponse {

@@ -43,5 +43,27 @@ class AdFilterTest {
         }
         assertTrue(AdFilter.rules.any { it.kind == AdRuleKind.COSMETIC_TEXT && it.enabled })
         assertEquals(0, AdFilter.rules.count { it.kind == AdRuleKind.REQUEST_HOST && it.enabled })
+        assertTrue(AdFilter.EMPTY_VAST_XML.contains("<VAST"))
+    }
+
+    @Test
+    fun vastEndpointsGetEmptyVastInsteadOfBlockingError() {
+        val ufox = AdFilter.shouldRewriteVast("https://vast.ufouxbwn.com/vast.php?zone=1")
+        assertNotNull(ufox)
+        assertEquals("vast-empty-ufouxbwn", ufox!!.id)
+        assertEquals(AdRuleKind.REQUEST_VAST_EMPTY, ufox.kind)
+
+        val pupi = AdFilter.shouldRewriteVast("https://pupibujisareni.com/do2/abc_DEF-123/vast")
+        assertNotNull(pupi)
+        assertEquals("vast-empty-pupibujisareni", pupi!!.id)
+        assertNotNull(AdFilter.shouldRewriteVast("https://pupibujisareni.com/do2/abc123/vast/?x=1"))
+
+        assertEquals(null, AdFilter.shouldRewriteVast("http://vast.ufouxbwn.com/vast.php"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://vast.ufouxbwn.com/other.php"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://sub.vast.ufouxbwn.com/vast.php"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://pupibujisareni.com/do2/abc/other"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://ru7.zona-tv.link/media-router/vv/1.m3u8"))
+        assertEquals(null, AdFilter.shouldRewriteVast("not a url"))
+        assertEquals(null, AdFilter.shouldRewriteVast(null))
     }
 }
