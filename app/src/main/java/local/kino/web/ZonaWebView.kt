@@ -83,6 +83,9 @@ class ZonaWebView @JvmOverloads constructor(
         s.displayZoomControls = false
         s.useWideViewPort = false
         s.loadWithOverviewMode = false
+        // Не передаём фокус первому полю ввода страницы при загрузке:
+        // иначе на ТВ сразу открывается экранная клавиатура.
+        s.setNeedInitialFocus(false)
         s.cacheMode = WebSettings.LOAD_DEFAULT
         s.safeBrowsingEnabled = true
         CookieManager.getInstance().setAcceptCookie(true)
@@ -124,6 +127,20 @@ class ZonaWebView @JvmOverloads constructor(
             pageFailed = false
             lastAllowedUrl = safeUrl
             callbacks.onPageStarted(safeUrl)
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            if (destroyed) return
+            val safeUrl = url ?: return
+            if (!NavigationPolicy.isAllowedNavigation(safeUrl, debug)) return
+            try {
+                val guard = SiteAdapter.loadAsset(context, SiteAdapter.EARLY_GUARD_SCRIPT)
+                if (guard.isNotEmpty()) {
+                    view.evaluateJavascript(guard + "\n;true;", null)
+                }
+            } catch (_: Exception) {
+                // Повторно ранний слой внедряется вместе с остальными скриптами.
+            }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {

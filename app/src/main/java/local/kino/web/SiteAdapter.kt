@@ -34,10 +34,11 @@ data class ScrollReport(
  */
 object SiteAdapter {
     const val ASSET_DIR = "zona"
+    const val EARLY_GUARD_SCRIPT = "zona/early-guard.js"
     const val AD_VISIBILITY_SCRIPT = "zona/ad-visibility.js"
     const val ADAPTER_SCRIPT = "zona/site-adapter.js"
 
-    val SCRIPTS = listOf(AD_VISIBILITY_SCRIPT, ADAPTER_SCRIPT)
+    val SCRIPTS = listOf(EARLY_GUARD_SCRIPT, AD_VISIBILITY_SCRIPT, ADAPTER_SCRIPT)
 
     fun loadAsset(context: Context, path: String): String {
         return context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -77,6 +78,13 @@ object SiteAdapter {
     fun blurActiveJs(): String = call("blurActive")
     fun setDrivingRestrictedJs(restricted: Boolean): String = callStringArg("setDrivingRestricted", if (restricted) "1" else "0")
     fun refreshJs(): String = call("refresh")
+    fun armFullscreenGestureJs(): String = call("armFullscreenGesture")
+    fun completeFullscreenGestureJs(): String = call("completeFullscreenGesture")
+
+    fun classifyTapJs(px: Double, py: Double, widthPx: Int, heightPx: Int): String =
+        "(function(){try{return (window.__kino&&window.__kino.classifyTap)?" +
+            "window.__kino.classifyTap($px,$py,${widthPx.coerceAtLeast(0)},${heightPx.coerceAtLeast(0)}):'defer';}" +
+            "catch(e){return 'defer';}})()"
 
     fun scrollAtJs(px: Double, py: Double, dx: Double, dy: Double): String =
         "(function(){try{return (window.__kino&&window.__kino.scrollAt)?" +

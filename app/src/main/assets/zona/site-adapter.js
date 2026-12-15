@@ -56,6 +56,14 @@
 
     function isElement(n) { return !!n && n.nodeType === 1; }
 
+    function allowTextFocus(ms) {
+        try {
+            if (window.__kinoEarly && typeof window.__kinoEarly.allowTextFocus === 'function') {
+                window.__kinoEarly.allowTextFocus(ms || 1800);
+            }
+        } catch (e) { /* ignore */ }
+    }
+
     function isVisible(el) {
         if (!isElement(el) || !el.getBoundingClientRect) return false;
         if (el.closest && el.closest('.kino-ad-hidden')) return false;
@@ -100,6 +108,7 @@
 
     function focusElement(el) {
         if (!el) return false;
+        if (isTextEntry(el)) allowTextFocus(2000);
         try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* ignore */ } }
         state.lastFocusEl = el;
         try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e3) { /* ignore */ }
@@ -165,7 +174,8 @@
         if (state.inputMode !== 'focus') return false;
         var active = document.activeElement;
         if (active && active !== document.body && active !== document.documentElement &&
-            matchesFocusable(active) && isVisible(active) && !isDisabled(active)) {
+            matchesFocusable(active) && isVisible(active) && !isDisabled(active) &&
+            !isTextEntry(active)) {
             state.lastFocusEl = active;
             return true;
         }
@@ -213,6 +223,7 @@
         if (el && el !== document.body && el !== document.documentElement &&
             matchesFocusable(el) && isVisible(el) && !isDisabled(el)) {
             if (isTextEntry(el)) {
+                allowTextFocus(2000);
                 try { el.focus(); } catch (e) { /* ignore */ }
                 return 'ime';
             }
@@ -274,9 +285,15 @@
         var closeSel = '[data-kino-close], [aria-label*="Закрыть" i], [title*="Закрыть" i], [class*="close"]';
         var btn = null;
         try { btn = dlg.querySelector(closeSel); } catch (e) { btn = null; }
+        function dialogGone() {
+            if (!isVisible(dlg)) return true;
+            if (dlg.tagName === 'DIALOG' && !dlg.open) return true;
+            if (dlg.getAttribute && dlg.getAttribute('aria-hidden') === 'true') return true;
+            return false;
+        }
         if (btn && isVisible(btn)) {
             try { btn.click(); } catch (e2) { /* ignore */ }
-            if (!isVisible(dlg)) {
+            if (dialogGone()) {
                 if (state.inputMode === 'focus') setTimeout(ensureFocus, 0);
                 return true;
             }
@@ -288,7 +305,7 @@
             var t = (b.textContent || '').replace(/\s+/g, ' ').trim();
             if (/^(×|✕|✖|x|закрыть|отмена)$/i.test(t)) {
                 try { b.click(); } catch (e3) { /* ignore */ }
-                if (!isVisible(dlg)) {
+                if (dialogGone()) {
                     if (state.inputMode === 'focus') setTimeout(ensureFocus, 0);
                     return true;
                 }
@@ -299,8 +316,15 @@
             dlg.dispatchEvent(ev);
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
         } catch (e4) { /* ignore */ }
-        var closed = !isVisible(dlg);
-        if (closed && state.inputMode === 'focus') setTimeout(ensureFocus, 0);
+        var closed = dialogGone();
+        if (closed) {
+            try {
+                if (window.localStorage && localStorage.getItem('mary-spotlight-modal') === 'true') {
+                    localStorage.setItem('mary-spotlight-modal', 'false');
+                }
+            } catch (e5) { /* ignore */ }
+            if (state.inputMode === 'focus') setTimeout(ensureFocus, 0);
+        }
         return closed;
     }
 
@@ -531,6 +555,129 @@
         var v = getMainVideo();
         if (!v) return '';
         return viewportPoint(v);
+    }
+
+    // ---------- Классификация курсорного нажатия и полноэкранный режим ----------
+
+    /**
+     * Возвращает 'immediate' для обычных интерактивных элементов (ссылки,
+     * кнопки, поля), чтобы клик курсором срабатывал без задержки, и 'defer'
+     * для поверхности видео/фона — там короткое ожидание позволяет отличить
+     * одиночный клик от двойного нажатия для переключения полного экрана.
+     */
+    function classifyTap(px, py, widthPx, heightPx) {
+        var w = Number(widthPx) || 0;
+        var h = Number(heightPx) || 0;
+        if (w <= 0 || h <= 0) return 'immediate';
+        var x = Number(px) * (window.innerWidth / w);
+        var y = Number(py) * (window.innerHeight / h);
+        var el = null;
+        try { el = document.elementFromPoint(x, y); } catch (e) { el = null; }
+        if (!el) return 'defer';
+        try {
+            if (el.closest && el.closest(
+                'a[href],button,input:not([type="hidden"]),select,textarea,label,summary,' +
+                '[role="button"],[contenteditable="true"],[onclick]'
+            )) {
+                allowTextFocus(1800);
+                return 'immediate';
+            }
+            if (el.closest && el.closest(
+                'video,#oframeplayer,[data-kino-player],[data-kino-video-surface],[class*="pjs"]'
+            )) {
+                return 'defer';
+            }
+        } catch (e2) { /* ignore */ }
+        return 'defer';
+    }
+
+    function fullscreenTarget() {
+        var v = getMainVideo();
+        if (!v) return null;
+        var target = null;
+        try {
+            target = v.closest('#oframeplayer') ||
+                v.closest('[data-kino-player],#player,.player');
+        } catch (e) { target = null; }
+        if (!target) target = v;
+        if (typeof target.requestFullscreen !== 'function' &&
+            typeof target.webkitRequestFullscreen !== 'function') {
+            target = v;
+        }
+        try {
+            if (typeof target.requestFullscreen !== 'function' &&
+                typeof target.webkitRequestFullscreen !== 'function') return null;
+        } catch (e2) { return null; }
+        return target;
+    }
+
+    var fullscreenProxy = null;
+    function removeFullscreenProxy() {
+        if (fullscreenProxy && fullscreenProxy.parentNode) {
+            fullscreenProxy.parentNode.removeChild(fullscreenProxy);
+        }
+        fullscreenProxy = null;
+        try {
+            var stale = document.getElementById('kino-fullscreen-tap-proxy');
+            if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+        } catch (e) { /* ignore */ }
+    }
+
+    /**
+     * Временная прозрачная площадка, принимающая синтетическое касание от
+     * оболочки: оно даёт странице пользовательскую активацию для
+     * requestFullscreen(), не запуская элементы управления сайта.
+     */
+    function armFullscreenGesture() {
+        if (document.fullscreenElement) return 'already';
+        var target = fullscreenTarget();
+        if (!target) return 'none';
+        removeFullscreenProxy();
+        var host = document.body || document.documentElement;
+        if (!host) return 'none';
+        var p = document.createElement('div');
+        p.id = 'kino-fullscreen-tap-proxy';
+        p.setAttribute('aria-hidden', 'true');
+        p.style.cssText =
+            'position:fixed!important;inset:0!important;left:0!important;top:0!important;' +
+            'width:100vw!important;height:100vh!important;z-index:2147483647!important;' +
+            'background:transparent!important;pointer-events:auto!important;';
+        ['pointerdown', 'pointerup', 'touchstart', 'touchend',
+            'mousedown', 'mouseup', 'click'].forEach(function (name) {
+            p.addEventListener(name, function (ev) {
+                try { ev.stopPropagation(); } catch (e0) { /* ignore */ }
+            }, false);
+        });
+        host.appendChild(p);
+        fullscreenProxy = p;
+        return 'video';
+    }
+
+    function completeFullscreenGesture() {
+        removeFullscreenProxy();
+        if (document.fullscreenElement) return 'already';
+        var target = fullscreenTarget();
+        if (!target) return 'none';
+        try {
+            if (typeof target.requestFullscreen === 'function') {
+                var p = target.requestFullscreen();
+                if (p && typeof p.catch === 'function') {
+                    p.catch(function () {
+                        try {
+                            if (window.KinoHost && typeof window.KinoHost.onGesture === 'function') {
+                                window.KinoHost.onGesture('fullscreen_failed');
+                            }
+                        } catch (e1) { /* ignore */ }
+                    });
+                }
+                return 'ok';
+            }
+            if (typeof target.webkitRequestFullscreen === 'function') {
+                target.webkitRequestFullscreen();
+                return 'ok';
+            }
+        } catch (e) { return 'err'; }
+        return 'none';
     }
 
     // Ограничение движения: блокируем любой запуск медиа, включая кнопки самого сайта.
@@ -780,6 +927,10 @@
         seekBy: seekBy,
         applyResume: applyResume,
         getPlayerCenter: getPlayerCenter,
+        classifyTap: classifyTap,
+        armFullscreenGesture: armFullscreenGesture,
+        completeFullscreenGesture: completeFullscreenGesture,
+        allowTextFocus: function (ms) { allowTextFocus(ms); return true; },
         setDrivingRestricted: setDrivingRestricted,
         reportPage: function () { reportPage(true); return true; }
     };

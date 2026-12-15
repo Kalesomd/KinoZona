@@ -19,10 +19,12 @@ import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -132,6 +134,8 @@ class MainActivity : Activity() {
     private var errorVisible = false
     private var errorKind = ErrorKind.NONE
     private var imeVisible = false
+    private var userRequestedIme = false
+    private var lastAutoImeHideAt = 0L
     private var imeCompactChrome = false
     private var legacyStableBottom = 0
     private var playerBarVisible = false
@@ -662,6 +666,16 @@ class MainActivity : Activity() {
 
         override fun onCursorTapAt(x: Float, y: Float): Boolean = handleCursorTap(x, y)
 
+        override fun onCursorDoubleTap(): Boolean = handleCursorDoubleTap()
+
+        override fun shouldDeferCursorTap(x: Float, y: Float, onResult: (Boolean) -> Unit) {
+            classifyCursorTap(x, y, onResult)
+        }
+
+        override fun onImeRequested() {
+            userRequestedIme = true
+        }
+
         override fun onPlayRestricted() {
             showRestrictedToast()
         }
@@ -707,7 +721,9 @@ class MainActivity : Activity() {
                 val fullscreen = ::fullscreenController.isInitialized && fullscreenController.isFullscreen()
                 val ime = insets.getInsets(WindowInsets.Type.ime())
                 val imeShown = insets.isVisible(WindowInsets.Type.ime())
+                if (imeVisible && !imeShown) userRequestedIme = false
                 imeVisible = imeShown
+                if (imeShown && !userRequestedIme) suppressUnexpectedIme()
                 var availableHeight: Int
                 if (fullscreen) {
                     v.setPadding(0, 0, 0, ime.bottom)
@@ -765,9 +781,11 @@ class MainActivity : Activity() {
         val compact = ime && !fullscreen && availableDp < COMPACT_IME_HEIGHT_DP
         var changed = false
         if (ime != imeVisible) {
+            if (imeVisible && !ime) userRequestedIme = false
             imeVisible = ime
             changed = true
         }
+        if (ime && !userRequestedIme) suppressUnexpectedIme()
         if (compact != imeCompactChrome) {
             imeCompactChrome = compact
             changed = true
@@ -775,6 +793,33 @@ class MainActivity : Activity() {
         if (changed && ::remoteInput.isInitialized) {
             updateChromeVisibility()
             remoteInput.onContainerResized()
+        }
+    }
+
+    private fun hideSoftInput() {
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(zonaWebView.webView.windowToken, 0)
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    /**
+     * Клавиатура, появившаяся сама при загрузке страницы (без действия
+     * пользователя), сразу скрывается; фокус с поля ввода снимается.
+     */
+    private fun suppressUnexpectedIme() {
+        if (userRequestedIme) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastAutoImeHideAt < 400L) return
+        lastAutoImeHideAt = now
+        hideSoftInput()
+        if (::zonaWebView.isInitialized) {
+            if (::remoteInput.isInitialized && remoteInput.mode == InputMode.CURSOR) {
+                zonaWebView.webView.clearFocus()
+            }
+            zonaWebView.evaluate(SiteAdapter.blurActiveJs(), null)
         }
     }
 
@@ -814,6 +859,8 @@ class MainActivity : Activity() {
     private fun onPageStarted(url: String) {
         if (destroyed) return
         lastAttemptedUrl = url
+        userRequestedIme = false
+        if (imeVisible) hideSoftInput()
         val key = NavigationPolicy.pageKey(url)
         currentPageKey = key
         if (pendingResumeUrl != null && pendingResumeUrl != key) {
@@ -836,6 +883,10 @@ class MainActivity : Activity() {
         if (destroyed) return
         loading = false
         loadingOverlay.visibility = View.GONE
+        if (!userRequestedIme) {
+            zonaWebView.evaluate(SiteAdapter.blurActiveJs(), null)
+            if (imeVisible) hideSoftInput()
+        }
         remoteInput.onScriptsReady()
         zonaWebView.evaluate(SiteAdapter.setDrivingRestrictedJs(drivingRestricted), null)
         val key = NavigationPolicy.pageKey(url)
@@ -943,7 +994,9 @@ class MainActivity : Activity() {
         updateChromeVisibility()
         root.requestApplyInsets()
         remoteInput.onContainerResized()
-        if (!fullscreenController.hasCustomView() && remoteInput.mode == InputMode.FOCUS &&
+        if (remoteInput.mode == InputMode.CURSOR) {
+            remoteInput.clearNativeFocus()
+        } else if (!fullscreenController.hasCustomView() && remoteInput.mode == InputMode.FOCUS &&
             !errorVisible && !updateVisible
         ) {
             zonaWebView.webView.requestFocus()
@@ -1042,6 +1095,7 @@ class MainActivity : Activity() {
     }
 
     private fun handleBack() {
+        if (::remoteInput.isInitialized) remoteInput.cancelKeys()
         if (fullscreenController.exit()) return
         if (updateVisible) {
             dismissUpdateOverlay(cancelWork = true)
@@ -1139,51 +1193,163 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun handleCursorTap(x: Float, y: Float): Boolean {
-        val oLoc = IntArray(2)
+    private fun cursorLocalPoint(view: View, overlayLoc: IntArray, x: Float, y: Float): FloatArray? {
+        if (!view.isShown || view.width <= 0 || view.height <= 0) return null
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val left = (loc[0] - overlayLoc[0]).toFloat()
+        val top = (loc[1] - overlayLoc[1]).toFloat()
+        if (x < left || x > left + view.width || y < top || y > top + view.height) return null
+        return floatArrayOf(x - left, y - top)
+    }
+
+    private fun appClickableViewAt(x: Float, y: Float, overlayLoc: IntArray): View? {
         val vLoc = IntArray(2)
-        cursorOverlay.getLocationInWindow(oLoc)
         for (i in appClickableViews.indices.reversed()) {
             val v = appClickableViews[i]
             if (!v.isShown || !v.isEnabled) continue
             v.getLocationInWindow(vLoc)
-            val left = vLoc[0] - oLoc[0]
-            val top = vLoc[1] - oLoc[1]
-            if (x >= left && x <= left + v.width && y >= top && y <= top + v.height) {
-                v.performClick()
-                return true
-            }
+            val left = vLoc[0] - overlayLoc[0]
+            val top = vLoc[1] - overlayLoc[1]
+            if (x >= left && x <= left + v.width && y >= top && y <= top + v.height) return v
         }
-        if (errorVisible || updateVisible) return true
-        if (loading) return true
+        return null
+    }
+
+    private fun isOverBannerAt(x: Float, y: Float, overlayLoc: IntArray): Boolean {
+        val vLoc = IntArray(2)
         if (restrictionBanner.isShown) {
             restrictionBanner.getLocationInWindow(vLoc)
-            val top = vLoc[1] - oLoc[1]
+            val top = vLoc[1] - overlayLoc[1]
             if (y >= top && y <= top + restrictionBanner.height) return true
         }
         if (emptySearchBanner.isShown) {
             emptySearchBanner.getLocationInWindow(vLoc)
-            val left = vLoc[0] - oLoc[0]
-            val top = vLoc[1] - oLoc[1]
+            val left = vLoc[0] - overlayLoc[0]
+            val top = vLoc[1] - overlayLoc[1]
             if (x >= left && x <= left + emptySearchBanner.width &&
                 y >= top && y <= top + emptySearchBanner.height
             ) {
                 return true
             }
         }
-        if (!zonaWebView.isShown || zonaWebView.webView.width <= 0 || zonaWebView.webView.height <= 0) {
-            return false
-        }
-        zonaWebView.webView.getLocationInWindow(vLoc)
-        val webLeft = vLoc[0] - oLoc[0]
-        val webTop = vLoc[1] - oLoc[1]
-        if (x >= webLeft && x <= webLeft + zonaWebView.webView.width &&
-            y >= webTop && y <= webTop + zonaWebView.webView.height
-        ) {
-            remoteInput.tapWebViewAt(x - webLeft, y - webTop)
+        return false
+    }
+
+    private fun handleCursorTap(x: Float, y: Float): Boolean {
+        val oLoc = IntArray(2)
+        cursorOverlay.getLocationInWindow(oLoc)
+        val appView = appClickableViewAt(x, y, oLoc)
+        if (appView != null) {
+            appView.performClick()
             return true
         }
-        return false
+        if (errorVisible || updateVisible) return true
+        if (loading) return true
+        if (!fullscreenController.isFullscreen() && isOverBannerAt(x, y, oLoc)) return true
+        if (fullscreenController.hasCustomView()) {
+            val local = cursorLocalPoint(fullscreenContainer, oLoc, x, y) ?: return false
+            userRequestedIme = true
+            remoteInput.tapViewAt(fullscreenContainer, local[0], local[1])
+            return true
+        }
+        val local = cursorLocalPoint(zonaWebView.webView, oLoc, x, y) ?: return false
+        userRequestedIme = true
+        remoteInput.tapWebViewAt(local[0], local[1])
+        return true
+    }
+
+    /**
+     * Решает, можно ли выполнить одиночный клик курсором сразу (ссылки,
+     * кнопки, поля и элементы оболочки) или нужно короткое ожидание, чтобы
+     * отличить его от двойного нажатия для полноэкранного режима.
+     */
+    private fun classifyCursorTap(x: Float, y: Float, onResult: (Boolean) -> Unit) {
+        val oLoc = IntArray(2)
+        cursorOverlay.getLocationInWindow(oLoc)
+        if (appClickableViewAt(x, y, oLoc) != null) {
+            onResult(false)
+            return
+        }
+        if (errorVisible || updateVisible || loading) {
+            onResult(false)
+            return
+        }
+        if (!fullscreenController.isFullscreen() && isOverBannerAt(x, y, oLoc)) {
+            onResult(false)
+            return
+        }
+        val target: View
+        val local: FloatArray
+        if (fullscreenController.hasCustomView()) {
+            target = fullscreenContainer
+            val p = cursorLocalPoint(target, oLoc, x, y)
+            if (p == null) {
+                onResult(false)
+                return
+            }
+            local = p
+        } else {
+            target = zonaWebView.webView
+            val p = cursorLocalPoint(target, oLoc, x, y)
+            if (p == null) {
+                onResult(false)
+                return
+            }
+            local = p
+        }
+        zonaWebView.evaluate(
+            SiteAdapter.classifyTapJs(
+                local[0].toDouble(), local[1].toDouble(), target.width, target.height
+            )
+        ) { raw ->
+            if (destroyed) {
+                onResult(false)
+                return@evaluate
+            }
+            val kind = SiteAdapter.unquote(raw)
+            onResult(kind != "immediate")
+        }
+    }
+
+    /**
+     * Двойное нажатие курсора по экрану: вход в полноэкранный режим видео
+     * (или оболочки, если видео нет) и выход из него.
+     */
+    private fun handleCursorDoubleTap(): Boolean {
+        if (fullscreenController.isFullscreen()) {
+            fullscreenController.exit()
+            return true
+        }
+        if (errorVisible || updateVisible || loading) return false
+        zonaWebView.evaluate(SiteAdapter.armFullscreenGestureJs()) { raw ->
+            if (destroyed) return@evaluate
+            val armed = SiteAdapter.unquote(raw)
+            if (armed == "video") {
+                remoteInput.tapWebViewAt(2f, 2f)
+                mainHandler.postDelayed({
+                    if (destroyed || fullscreenController.isFullscreen()) return@postDelayed
+                    zonaWebView.evaluate(SiteAdapter.completeFullscreenGestureJs()) { res ->
+                        if (destroyed) return@evaluate
+                        val out = SiteAdapter.unquote(res)
+                        if (out == "ok" || out == "already") {
+                            mainHandler.postDelayed({
+                                if (!destroyed && !fullscreenController.isFullscreen()) {
+                                    fullscreenController.enterAppFullscreen()
+                                }
+                            }, 450L)
+                        } else {
+                            fullscreenController.enterAppFullscreen()
+                        }
+                    }
+                }, 110L)
+            } else if (armed == "already") {
+                fullscreenController.exit()
+            } else {
+                fullscreenController.enterAppFullscreen()
+            }
+        }
+        return true
     }
 
     // ---------- Обновление через GitHub Releases ----------
@@ -1535,6 +1701,13 @@ class MainActivity : Activity() {
 
     // ---------- Ввод и жизненный цикл ----------
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!destroyed && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            userRequestedIme = true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (destroyed) return super.dispatchKeyEvent(event)
         val key = event.keyCode
@@ -1543,7 +1716,10 @@ class MainActivity : Activity() {
             if (event.action == KeyEvent.ACTION_UP) handleBack()
             return true
         }
-        if (fullscreenController.hasCustomView()) return super.dispatchKeyEvent(event)
+        if (fullscreenController.hasCustomView()) {
+            if (remoteInput.mode == InputMode.CURSOR && remoteInput.handleKeyEvent(event)) return true
+            return super.dispatchKeyEvent(event)
+        }
         if (remoteInput.handleKeyEvent(event)) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (key) {

@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.InputDevice
@@ -85,6 +87,9 @@ class RemoteInput(
         fun focusToolbarModeButton(): Boolean
         fun focusBottomBar(): Boolean
         fun onCursorTapAt(x: Float, y: Float): Boolean
+        fun onCursorDoubleTap(): Boolean
+        fun shouldDeferCursorTap(x: Float, y: Float, onResult: (Boolean) -> Unit)
+        fun onImeRequested()
         fun onPlayRestricted()
         fun saveMode(mode: InputMode)
     }
@@ -94,6 +99,7 @@ class RemoteInput(
 
     private val uiDensity: Float = DisplayScale.uiDensity(activity)
     private val choreographer = Choreographer.getInstance()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val pressedKeys = LinkedHashSet<Int>()
     private var heldStartNanos = 0L
     private var lastFrameNanos = 0L
@@ -106,6 +112,21 @@ class RemoteInput(
     private var scrollAccumX = 0f
     private var scrollAccumY = 0f
     private var lastScrollEval = 0L
+    private var pendingTapActive = false
+    private var tapInFlight = false
+    private var pendingTapX = 0f
+    private var pendingTapY = 0f
+    private var lastOkDownMillis = 0L
+    private var lastOkX = 0f
+    private var lastOkY = 0f
+    private var clickSequence = 0
+
+    private val pendingTapRunnable = Runnable {
+        if (!pendingTapActive) return@Runnable
+        pendingTapActive = false
+        lastOkDownMillis = 0L
+        if (mode == InputMode.CURSOR) callbacks.onCursorTapAt(pendingTapX, pendingTapY)
+    }
 
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
         onFrame(frameTimeNanos)
@@ -277,6 +298,7 @@ class RemoteInput(
     }
 
     private fun showKeyboard() {
+        callbacks.onImeRequested()
         webView.requestFocus()
         val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
@@ -323,12 +345,66 @@ class RemoteInput(
         }
         if (isOk) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                ensureCursor()
-                callbacks.onCursorTapAt(cursorX, cursorY)
+                handleCursorOkPress()
             }
             return true
         }
         return false
+    }
+
+    /**
+     * Короткое ожидание перед одиночным кликом по видео/фону позволяет
+     * отличить его от двойного нажатия, переключающего полноэкранный режим.
+     * Обычные ссылки, кнопки и поля срабатывают без задержки.
+     */
+    private fun handleCursorOkPress() {
+        ensureCursor()
+        val now = SystemClock.uptimeMillis()
+        val maxDist = DOUBLE_TAP_DISTANCE_DP * uiDensity
+        val dx = cursorX - lastOkX
+        val dy = cursorY - lastOkY
+        val near = dx * dx + dy * dy <= maxDist * maxDist
+        val withinWindow = lastOkDownMillis != 0L && now - lastOkDownMillis <= DOUBLE_TAP_WINDOW_MS
+        if (withinWindow && near && (pendingTapActive || tapInFlight)) {
+            mainHandler.removeCallbacks(pendingTapRunnable)
+            pendingTapActive = false
+            tapInFlight = false
+            clickSequence++
+            lastOkDownMillis = 0L
+            callbacks.onCursorDoubleTap()
+            return
+        }
+        if (pendingTapActive) {
+            mainHandler.removeCallbacks(pendingTapRunnable)
+            pendingTapActive = false
+            if (mode == InputMode.CURSOR) callbacks.onCursorTapAt(pendingTapX, pendingTapY)
+        }
+        val tapX = cursorX
+        val tapY = cursorY
+        val seq = ++clickSequence
+        tapInFlight = true
+        lastOkDownMillis = now
+        lastOkX = tapX
+        lastOkY = tapY
+        callbacks.shouldDeferCursorTap(tapX, tapY) { defer ->
+            mainHandler.post {
+                if (seq != clickSequence || mode != InputMode.CURSOR) return@post
+                tapInFlight = false
+                if (defer) {
+                    if (pendingTapActive) {
+                        mainHandler.removeCallbacks(pendingTapRunnable)
+                        pendingTapActive = false
+                    }
+                    pendingTapX = tapX
+                    pendingTapY = tapY
+                    pendingTapActive = true
+                    mainHandler.postDelayed(pendingTapRunnable, DOUBLE_TAP_WINDOW_MS)
+                } else {
+                    lastOkDownMillis = 0L
+                    callbacks.onCursorTapAt(tapX, tapY)
+                }
+            }
+        }
     }
 
     private fun scheduleFrames() {
@@ -441,6 +517,11 @@ class RemoteInput(
         }
         scrollAccumX = 0f
         scrollAccumY = 0f
+        mainHandler.removeCallbacks(pendingTapRunnable)
+        pendingTapActive = false
+        tapInFlight = false
+        clickSequence++
+        lastOkDownMillis = 0L
     }
 
     fun cancelKeys() {
@@ -472,21 +553,26 @@ class RemoteInput(
 
     /** Одно нажатие в точке WebView (локальные координаты View, пиксели). */
     fun tapWebViewAt(x: Float, y: Float) {
-        if (webView.width <= 0 || webView.height <= 0) return
-        if (x < 0f || y < 0f || x > webView.width || y > webView.height) return
+        tapViewAt(webView, x, y)
+    }
+
+    /** Одно нажатие в произвольный видимый View (WebView или полноэкранный слой). */
+    fun tapViewAt(target: View, x: Float, y: Float) {
+        if (target.width <= 0 || target.height <= 0) return
+        if (x < 0f || y < 0f || x > target.width || y > target.height) return
         val now = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
         down.source = InputDevice.SOURCE_TOUCHSCREEN
         val up = MotionEvent.obtain(now, now + 40L, MotionEvent.ACTION_UP, x, y, 0)
         up.source = InputDevice.SOURCE_TOUCHSCREEN
         try {
-            webView.dispatchTouchEvent(down)
+            target.dispatchTouchEvent(down)
         } finally {
             down.recycle()
         }
-        webView.postDelayed({
+        target.postDelayed({
             try {
-                webView.dispatchTouchEvent(up)
+                target.dispatchTouchEvent(up)
             } catch (_: Exception) {
                 // ignore
             } finally {
@@ -545,5 +631,7 @@ class RemoteInput(
         private const val TAP_GLIDE_DISTANCE_DP = 8f
         private const val TAP_GLIDE_TAU = 0.05f
         private const val SCROLL_FLUSH_INTERVAL_MS = 24L
+        private const val DOUBLE_TAP_WINDOW_MS = 300L
+        private const val DOUBLE_TAP_DISTANCE_DP = 40f
     }
 }
