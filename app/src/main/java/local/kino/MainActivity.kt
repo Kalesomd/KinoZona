@@ -6,14 +6,16 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -37,12 +39,19 @@ import local.kino.state.PageKind
 import local.kino.state.PlaybackSession
 import local.kino.state.PlaybackState
 import local.kino.state.SessionStore
+import local.kino.update.UpdateCheckResult
+import local.kino.update.UpdateCheckStatus
+import local.kino.update.UpdateFileProvider
+import local.kino.update.UpdateLogic
+import local.kino.update.UpdateManager
+import local.kino.update.UpdateRelease
 import local.kino.web.NavigationPolicy
 import local.kino.web.PageReport
 import local.kino.web.PlayerReport
 import local.kino.web.ScrollReport
 import local.kino.web.SiteAdapter
 import local.kino.web.ZonaWebView
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -54,6 +63,11 @@ import kotlin.math.roundToInt
 class MainActivity : Activity() {
 
     private enum class ErrorKind { NONE, OFFLINE, SITE, TLS, HTTP, PLAYER, UNKNOWN }
+
+    private enum class UpdateUiState {
+        HIDDEN, CHECKING, LATEST, NO_RELEASES, AVAILABLE, DOWNLOADING, READY,
+        CHECK_FAILED, DOWNLOAD_FAILED, INSTALL_FAILED
+    }
 
     private lateinit var root: FrameLayout
     private lateinit var column: LinearLayout
@@ -71,9 +85,16 @@ class MainActivity : Activity() {
     private lateinit var emptySearchText: TextView
     private lateinit var emptySearchDismiss: TextView
     private lateinit var restrictionBanner: TextView
+    private lateinit var updateOverlay: LinearLayout
+    private lateinit var updateTitleView: TextView
+    private lateinit var updateMessageView: TextView
+    private lateinit var updateProgress: ProgressBar
+    private lateinit var updatePrimaryButton: TextView
+    private lateinit var updateDismissButton: TextView
     private lateinit var homeButton: TextView
     private lateinit var backButton: TextView
     private lateinit var modeButton: TextView
+    private lateinit var updateButton: TextView
     private lateinit var seekBackButton: TextView
     private lateinit var playPauseButton: TextView
     private lateinit var seekForwardButton: TextView
@@ -83,6 +104,7 @@ class MainActivity : Activity() {
     private lateinit var remoteInput: RemoteInput
     private lateinit var sessionStore: SessionStore
     private lateinit var drivingRestriction: DrivingRestriction
+    private lateinit var updateManager: UpdateManager
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debug: Boolean by lazy {
@@ -118,6 +140,16 @@ class MainActivity : Activity() {
     private var destroyed = false
     private var loading = false
 
+    private var updateVisible = false
+    private var updateUiState = UpdateUiState.HIDDEN
+    private var updateRelease: UpdateRelease? = null
+    private var downloadedUpdateTag: String? = null
+    private var updateCheckManual = false
+    private var updateCheckErrorCode: String? = null
+    private var updateDownloadedBytes = 0L
+    private var updateTotalBytes = -1L
+    private var installedVersionCache: String? = null
+
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,12 +178,17 @@ class MainActivity : Activity() {
 
         remoteInput.initialize(sessionStore.loadMode(), defaultInputMode())
         updateModeButton(remoteInput.mode)
+        updateButton.isEnabled = true
         if (debug && initialValidationPage != null) {
             zonaWebView.loadValidationPage(initialValidationPage!!)
         } else {
             zonaWebView.loadHome()
         }
         updateChromeVisibility()
+        updateManager = UpdateManager(this, updateListener)
+        if (!(debug && (initialValidationPage != null || simulateDriving))) {
+            mainHandler.postDelayed({ if (!destroyed) beginUpdateCheck(manual = false) }, 1800L)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -209,12 +246,16 @@ class MainActivity : Activity() {
         backButton = makeBarButton(R.string.action_back)
         modeButton = makeBarButton(R.string.mode_focus)
         modeButton.contentDescription = getString(R.string.mode_toggle_description)
+        updateButton = makeBarButton(R.string.update_button)
+        updateButton.contentDescription = getString(R.string.update_button_description)
         topBar.addView(homeButton)
         topBar.addView(backButton)
         topBar.addView(modeButton)
+        topBar.addView(updateButton)
         appClickableViews.add(homeButton)
         appClickableViews.add(backButton)
         appClickableViews.add(modeButton)
+        appClickableViews.add(updateButton)
 
         contentFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -321,6 +362,7 @@ class MainActivity : Activity() {
         homeButton.setOnClickListener { goHome() }
         backButton.setOnClickListener { handleBack() }
         modeButton.setOnClickListener { remoteInput.toggleMode() }
+        updateButton.setOnClickListener { beginUpdateCheck(manual = true) }
         seekBackButton.setOnClickListener { seekBy(-10.0) }
         seekForwardButton.setOnClickListener { seekBy(10.0) }
         playPauseButton.setOnClickListener { onPlayPauseClicked() }
@@ -425,7 +467,7 @@ class MainActivity : Activity() {
         emptySearchDismiss = makeBarButton(R.string.action_dismiss).apply {
             setOnClickListener {
                 emptyBannerDismissed = true
-                emptySearchBanner.visibility = View.GONE
+                refreshEmptyBanner()
             }
         }
         emptySearchBanner.addView(emptySearchDismiss)
@@ -456,18 +498,94 @@ class MainActivity : Activity() {
                 Gravity.TOP
             )
         )
+
+        updateOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(getColor(R.color.kino_background))
+            setPadding(dp(24), dp(12), dp(24), dp(12))
+            isClickable = true
+            visibility = View.GONE
+        }
+        updateTitleView = TextView(this).apply {
+            setTextColor(getColor(R.color.kino_text))
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        updateOverlay.addView(
+            updateTitleView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        updateMessageView = TextView(this).apply {
+            setTextColor(getColor(R.color.kino_muted))
+            textSize = 16f
+            gravity = Gravity.CENTER
+            maxLines = 6
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        updateOverlay.addView(
+            updateMessageView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        updateProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+            isIndeterminate = false
+        }
+        updateOverlay.addView(
+            updateProgress,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        val updateButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }
+        updatePrimaryButton = makeBarButton(R.string.update_action_update).apply {
+            isFocusableInTouchMode = true
+            setOnClickListener { onUpdatePrimaryClicked() }
+        }
+        updateDismissButton = makeBarButton(R.string.update_action_later).apply {
+            isFocusableInTouchMode = true
+            setOnClickListener { onUpdateDismissClicked() }
+        }
+        updateButtons.addView(updatePrimaryButton)
+        updateButtons.addView(updateDismissButton)
+        updateOverlay.addView(updateButtons)
+        appClickableViews.add(updatePrimaryButton)
+        appClickableViews.add(updateDismissButton)
+        contentFrame.addView(
+            updateOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 
     private fun setupNavigationIdsAndFocus() {
         val webId = zonaWebView.webView.id
-        listOf(homeButton, backButton, modeButton).forEach { it.nextFocusDownId = webId }
+        listOf(homeButton, backButton, modeButton, updateButton).forEach { it.nextFocusDownId = webId }
         listOf(seekBackButton, playPauseButton, seekForwardButton, fullscreenButton).forEach {
             it.nextFocusUpId = webId
         }
+        modeButton.nextFocusRightId = updateButton.id
+        updateButton.nextFocusLeftId = modeButton.id
         retryButton.nextFocusRightId = errorHomeButton.id
         errorHomeButton.nextFocusLeftId = retryButton.id
         zonaWebView.webView.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus && ::remoteInput.isInitialized && remoteInput.mode == InputMode.FOCUS && !errorVisible) {
+            if (hasFocus && ::remoteInput.isInitialized && remoteInput.mode == InputMode.FOCUS && !errorVisible && !updateVisible) {
                 zonaWebView.evaluate(SiteAdapter.ensureFocusJs(), null)
             }
         }
@@ -513,7 +631,7 @@ class MainActivity : Activity() {
 
         override fun isImeVisible(): Boolean = imeVisible
 
-        override fun isNativeFocusLayerActive(): Boolean = errorVisible
+        override fun isNativeFocusLayerActive(): Boolean = errorVisible || updateVisible
 
         override fun focusToolbarModeButton(): Boolean {
             if (topBar.visibility != View.VISIBLE) return false
@@ -676,8 +794,8 @@ class MainActivity : Activity() {
         }
         hideError()
         emptyBannerDismissed = false
-        emptySearchBanner.visibility = View.GONE
         pageReport = PageReport()
+        refreshEmptyBanner()
         playbackSession = PlaybackSession()
         lastResumeSaved.clear()
         loading = true
@@ -726,12 +844,15 @@ class MainActivity : Activity() {
     private fun onPageReport(report: PageReport) {
         if (destroyed) return
         pageReport = report
-        if (report.emptySearch) {
-            if (!emptyBannerDismissed) emptySearchBanner.visibility = View.VISIBLE
-        } else {
-            emptyBannerDismissed = false
-            emptySearchBanner.visibility = View.GONE
-        }
+        if (!report.emptySearch) emptyBannerDismissed = false
+        refreshEmptyBanner()
+    }
+
+    private fun refreshEmptyBanner() {
+        if (!::emptySearchBanner.isInitialized) return
+        val show = pageReport.emptySearch && !emptyBannerDismissed && !errorVisible && !updateVisible
+        val wanted = if (show) View.VISIBLE else View.GONE
+        if (emptySearchBanner.visibility != wanted) emptySearchBanner.visibility = wanted
     }
 
     private fun onPlayerReport(report: PlayerReport) {
@@ -794,7 +915,9 @@ class MainActivity : Activity() {
         updateChromeVisibility()
         root.requestApplyInsets()
         remoteInput.onContainerResized()
-        if (!fullscreenController.hasCustomView() && remoteInput.mode == InputMode.FOCUS && !errorVisible) {
+        if (!fullscreenController.hasCustomView() && remoteInput.mode == InputMode.FOCUS &&
+            !errorVisible && !updateVisible
+        ) {
             zonaWebView.webView.requestFocus()
             zonaWebView.evaluate(SiteAdapter.ensureFocusJs(), null)
         }
@@ -812,7 +935,7 @@ class MainActivity : Activity() {
         val state = playbackSession.state
         val active = state == PlaybackState.LOADING || state == PlaybackState.PLAYING ||
             state == PlaybackState.PAUSED
-        playerBarVisible = active && !errorVisible
+        playerBarVisible = active && !errorVisible && !updateVisible
         updateChromeVisibility()
         // Не переписываем тексты и состояния кнопок без изменения: ежесекундные
         // отчёты плеера о позиции не должны дёргать разметку панели.
@@ -831,13 +954,14 @@ class MainActivity : Activity() {
 
     private fun showError(message: String, kind: ErrorKind) {
         if (destroyed) return
+        hideUpdateOverlayForcibly()
         errorVisible = true
         errorKind = kind
         errorMessageView.text = message
         errorOverlay.visibility = View.VISIBLE
         loading = false
         loadingOverlay.visibility = View.GONE
-        emptySearchBanner.visibility = View.GONE
+        refreshEmptyBanner()
         if (fullscreenController.isFullscreen()) fullscreenController.exit()
         playerBarVisible = false
         updateChromeVisibility()
@@ -849,9 +973,10 @@ class MainActivity : Activity() {
         errorVisible = false
         errorKind = ErrorKind.NONE
         errorOverlay.visibility = View.GONE
+        refreshEmptyBanner()
         updatePlayerBar()
         if (::remoteInput.isInitialized && remoteInput.mode == InputMode.FOCUS &&
-            !fullscreenController.hasCustomView()
+            !fullscreenController.hasCustomView() && !updateVisible
         ) {
             zonaWebView.webView.requestFocus()
             zonaWebView.evaluate(SiteAdapter.ensureFocusJs(), null)
@@ -877,16 +1002,21 @@ class MainActivity : Activity() {
     // ---------- Действия интерфейса ----------
 
     private fun goHome() {
+        if (updateVisible) dismissUpdateOverlay(cancelWork = true)
         pendingResumeUrl = null
         pendingResumeSeconds = null
         hideError()
         emptyBannerDismissed = false
-        emptySearchBanner.visibility = View.GONE
+        refreshEmptyBanner()
         zonaWebView.loadHome()
     }
 
     private fun handleBack() {
         if (fullscreenController.exit()) return
+        if (updateVisible) {
+            dismissUpdateOverlay(cancelWork = true)
+            return
+        }
         if (errorVisible) {
             navigateBackFallback()
             return
@@ -994,7 +1124,7 @@ class MainActivity : Activity() {
                 return true
             }
         }
-        if (errorVisible) return true
+        if (errorVisible || updateVisible) return true
         if (loading) return true
         if (restrictionBanner.isShown) {
             restrictionBanner.getLocationInWindow(vLoc)
@@ -1024,6 +1154,332 @@ class MainActivity : Activity() {
             return true
         }
         return false
+    }
+
+    // ---------- Обновление через GitHub Releases ----------
+
+    private fun installedVersionName(): String {
+        installedVersionCache?.let { return it }
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
+        } catch (_: Exception) {
+            "0.0.0"
+        }
+        installedVersionCache = version
+        return version
+    }
+
+    private val updateListener = object : UpdateManager.Listener {
+        override fun onUpdateCheckFinished(result: UpdateCheckResult) {
+            if (destroyed) return
+            handleUpdateCheckResult(result)
+        }
+
+        override fun onUpdateDownloadProgress(downloaded: Long, total: Long, percent: Int?) {
+            if (destroyed || updateUiState != UpdateUiState.DOWNLOADING) return
+            updateDownloadedBytes = downloaded
+            if (total > 0) updateTotalBytes = total
+            val version = updateRelease?.versionName ?: ""
+            if (updateTotalBytes > 0) {
+                val progress = ((downloaded * 100L) / updateTotalBytes).toInt().coerceIn(0, 100)
+                updateProgress.isIndeterminate = false
+                updateProgress.progress = progress
+                updateMessageView.text = getString(R.string.update_msg_downloading, version, "$progress%")
+            } else {
+                updateProgress.isIndeterminate = true
+                updateMessageView.text = getString(
+                    R.string.update_msg_downloading,
+                    version,
+                    UpdateLogic.formatBytes(downloaded)
+                )
+            }
+        }
+
+        override fun onUpdateDownloadFinished(release: UpdateRelease, apkFile: File) {
+            if (destroyed) return
+            downloadedUpdateTag = release.tag
+            updateRelease = release
+            setUpdateUiState(UpdateUiState.READY)
+        }
+
+        override fun onUpdateDownloadFailed(message: String?) {
+            if (destroyed) return
+            if (updateUiState == UpdateUiState.DOWNLOADING) {
+                setUpdateUiState(UpdateUiState.DOWNLOAD_FAILED)
+            }
+        }
+    }
+
+    private fun beginUpdateCheck(manual: Boolean) {
+        if (destroyed || !::updateManager.isInitialized) return
+        if (manual) {
+            updateCheckManual = true
+            updateCheckErrorCode = null
+            setUpdateUiState(UpdateUiState.CHECKING)
+        } else {
+            updateCheckManual = false
+            updateCheckErrorCode = null
+        }
+        updateManager.checkForUpdates()
+    }
+
+    private fun handleUpdateCheckResult(result: UpdateCheckResult) {
+        val manual = updateCheckManual
+        updateCheckManual = false
+        when (result.status) {
+            UpdateCheckStatus.UPDATE_AVAILABLE -> {
+                val release = result.release
+                if (release == null) {
+                    if (manual) {
+                        updateCheckErrorCode = "INVALID_RELEASE"
+                        setUpdateUiState(UpdateUiState.CHECK_FAILED)
+                    }
+                    return
+                }
+                updateRelease = release
+                val cached = downloadedUpdateTag == release.tag && UpdateFileProvider.apkFile(this).exists()
+                val canShow = manual || (!fullscreenController.isFullscreen() && !errorVisible)
+                if (canShow) {
+                    setUpdateUiState(if (cached) UpdateUiState.READY else UpdateUiState.AVAILABLE)
+                }
+            }
+            UpdateCheckStatus.UP_TO_DATE -> {
+                if (manual) setUpdateUiState(UpdateUiState.LATEST)
+            }
+            UpdateCheckStatus.NO_RELEASES -> {
+                if (manual) setUpdateUiState(UpdateUiState.NO_RELEASES)
+            }
+            UpdateCheckStatus.FAILED -> {
+                if (manual) {
+                    updateCheckErrorCode = result.message
+                    setUpdateUiState(UpdateUiState.CHECK_FAILED)
+                }
+            }
+        }
+    }
+
+    private fun startUpdateDownload() {
+        val release = updateRelease
+        if (release == null || !::updateManager.isInitialized) {
+            beginUpdateCheck(manual = true)
+            return
+        }
+        downloadedUpdateTag = null
+        updateDownloadedBytes = 0L
+        updateTotalBytes = release.apkSize
+        setUpdateUiState(UpdateUiState.DOWNLOADING)
+        updateManager.downloadUpdate(release)
+    }
+
+    private fun onUpdatePrimaryClicked() {
+        when (updateUiState) {
+            UpdateUiState.AVAILABLE -> startUpdateDownload()
+            UpdateUiState.DOWNLOAD_FAILED, UpdateUiState.INSTALL_FAILED -> {
+                if (updateRelease == null) beginUpdateCheck(manual = true) else startUpdateDownload()
+            }
+            UpdateUiState.READY -> launchUpdateInstaller()
+            UpdateUiState.CHECK_FAILED -> beginUpdateCheck(manual = true)
+            else -> Unit
+        }
+    }
+
+    private fun onUpdateDismissClicked() {
+        dismissUpdateOverlay(cancelWork = false)
+    }
+
+    private fun dismissUpdateOverlay(cancelWork: Boolean) {
+        if (cancelWork && (updateUiState == UpdateUiState.CHECKING || updateUiState == UpdateUiState.DOWNLOADING)) {
+            if (::updateManager.isInitialized) updateManager.cancelCurrent()
+        }
+        updateCheckManual = false
+        setUpdateUiState(UpdateUiState.HIDDEN)
+    }
+
+    private fun hideUpdateOverlayForcibly() {
+        if (!::updateOverlay.isInitialized) return
+        if (::updateManager.isInitialized) updateManager.cancelCurrent()
+        updateCheckManual = false
+        updateUiState = UpdateUiState.HIDDEN
+        updateVisible = false
+        updateOverlay.visibility = View.GONE
+        updateButton.isEnabled = true
+    }
+
+    private fun setUpdateUiState(state: UpdateUiState) {
+        if (!::updateOverlay.isInitialized) return
+        updateUiState = state
+        if (state == UpdateUiState.HIDDEN) {
+            updateButton.isEnabled = true
+            val wasVisible = updateVisible
+            updateVisible = false
+            updateOverlay.visibility = View.GONE
+            updatePlayerBar()
+            refreshEmptyBanner()
+            if (wasVisible) {
+                if (errorVisible) {
+                    retryButton.post { retryButton.requestFocus() }
+                } else if (!fullscreenController.hasCustomView() &&
+                    ::remoteInput.isInitialized && remoteInput.mode == InputMode.FOCUS
+                ) {
+                    zonaWebView.webView.requestFocus()
+                    zonaWebView.evaluate(SiteAdapter.ensureFocusJs(), null)
+                }
+            }
+            return
+        }
+        val local = installedVersionName()
+        val release = updateRelease
+        val version = release?.versionName ?: local
+        var title: String
+        var message: String
+        var primary: String? = null
+        var dismiss: String? = null
+        var progressMode = 0 // 0 — скрыт, 1 — бегущий, 2 — определённый
+        var progressValue = 0
+        when (state) {
+            UpdateUiState.CHECKING -> {
+                title = getString(R.string.update_title_checking)
+                message = getString(R.string.update_msg_checking)
+                progressMode = 1
+            }
+            UpdateUiState.LATEST -> {
+                title = getString(R.string.update_title_update)
+                message = getString(R.string.update_msg_latest, local)
+                dismiss = getString(R.string.update_action_close)
+            }
+            UpdateUiState.NO_RELEASES -> {
+                title = getString(R.string.update_title_update)
+                message = getString(R.string.update_msg_no_releases)
+                dismiss = getString(R.string.update_action_close)
+            }
+            UpdateUiState.AVAILABLE -> {
+                title = getString(R.string.update_title_available)
+                var text = getString(R.string.update_msg_available, version, local)
+                val notes = release?.notes.orEmpty()
+                if (notes.isNotBlank()) text += "\n\n" + notes
+                if (debug) text += "\n\n" + getString(R.string.update_debug_note)
+                message = text
+                primary = getString(R.string.update_action_update)
+                dismiss = getString(R.string.update_action_later)
+            }
+            UpdateUiState.DOWNLOADING -> {
+                title = getString(R.string.update_title_downloading)
+                val progressText = if (updateTotalBytes > 0) {
+                    ((updateDownloadedBytes * 100L) / updateTotalBytes).toInt().coerceIn(0, 100).toString() + "%"
+                } else {
+                    UpdateLogic.formatBytes(updateDownloadedBytes)
+                }
+                message = getString(R.string.update_msg_downloading, version, progressText)
+                progressMode = if (updateTotalBytes > 0) 2 else 1
+                progressValue = if (updateTotalBytes > 0) {
+                    ((updateDownloadedBytes * 100L) / updateTotalBytes).toInt().coerceIn(0, 100)
+                } else {
+                    0
+                }
+            }
+            UpdateUiState.READY -> {
+                title = getString(R.string.update_title_ready)
+                var text = getString(R.string.update_msg_ready, version)
+                if (debug) text += "\n\n" + getString(R.string.update_debug_note)
+                message = text
+                primary = getString(R.string.update_action_install)
+                dismiss = getString(R.string.update_action_later)
+            }
+            UpdateUiState.CHECK_FAILED -> {
+                title = getString(R.string.update_title_check_failed)
+                message = if (updateCheckErrorCode == "INVALID_RELEASE") {
+                    getString(R.string.update_msg_invalid_release)
+                } else {
+                    getString(R.string.update_msg_check_failed)
+                }
+                primary = getString(R.string.update_action_retry)
+                dismiss = getString(R.string.update_action_close)
+            }
+            UpdateUiState.DOWNLOAD_FAILED -> {
+                title = getString(R.string.update_title_download_failed)
+                message = getString(R.string.update_msg_download_failed)
+                primary = getString(R.string.update_action_retry)
+                dismiss = getString(R.string.update_action_close)
+            }
+            UpdateUiState.INSTALL_FAILED -> {
+                title = getString(R.string.update_title_install_failed)
+                message = getString(R.string.update_msg_install_failed)
+                primary = getString(R.string.update_action_retry)
+                dismiss = getString(R.string.update_action_close)
+            }
+            UpdateUiState.HIDDEN -> return
+        }
+        updateTitleView.text = title
+        updateMessageView.text = message
+        if (primary == null) {
+            updatePrimaryButton.visibility = View.GONE
+        } else {
+            updatePrimaryButton.text = primary
+            updatePrimaryButton.visibility = View.VISIBLE
+        }
+        if (dismiss == null) {
+            updateDismissButton.visibility = View.GONE
+        } else {
+            updateDismissButton.text = dismiss
+            updateDismissButton.visibility = View.VISIBLE
+        }
+        if (progressMode == 0) {
+            updateProgress.visibility = View.GONE
+        } else {
+            updateProgress.visibility = View.VISIBLE
+            if (progressMode == 1) {
+                updateProgress.isIndeterminate = true
+            } else {
+                updateProgress.isIndeterminate = false
+                updateProgress.max = 100
+                updateProgress.progress = progressValue
+            }
+        }
+        updateButton.isEnabled = false
+        updateVisible = true
+        updateOverlay.visibility = View.VISIBLE
+        updatePlayerBar()
+        refreshEmptyBanner()
+        val target = when {
+            primary != null -> updatePrimaryButton
+            dismiss != null -> updateDismissButton
+            else -> null
+        }
+        if (target != null) {
+            target.post {
+                if (updateVisible && target.visibility == View.VISIBLE && target.isEnabled) {
+                    target.requestFocus()
+                }
+            }
+        }
+    }
+
+    private fun launchUpdateInstaller() {
+        val file = UpdateFileProvider.apkFile(this)
+        if (!file.exists()) {
+            setUpdateUiState(UpdateUiState.DOWNLOAD_FAILED)
+            return
+        }
+        if (!packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, R.string.update_permission_toast, Toast.LENGTH_LONG).show()
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+                // Настройки недоступны на устройстве — пользователь увидит сообщение ниже.
+            }
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(UpdateFileProvider.uri(this), UpdateFileProvider.APK_MIME)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            setUpdateUiState(UpdateUiState.INSTALL_FAILED)
+        }
     }
 
     // ---------- Автомобильное ограничение ----------
@@ -1141,6 +1597,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             // ignore
         }
+        if (::updateManager.isInitialized) updateManager.destroy()
         if (::drivingRestriction.isInitialized) drivingRestriction.stop()
         if (::remoteInput.isInitialized) remoteInput.release()
         if (::fullscreenController.isInitialized) fullscreenController.release()
