@@ -38,6 +38,19 @@ object AdFilter {
     /** Хост VAST-эндпоинта рекламного плагина плеера (живая проверка 2026-12-15). */
     const val VAST_HOST = "vast.ufouxbwn.com"
     const val VAST_PATH = "/vast.php"
+    /** VAST-эндпоинт внешнего плеера «Плеер 2» (Kinescope, проверка 2026-12-16). */
+    const val VAST_HOST_VIBIX = "1.vibix.org"
+    const val VIBIX_VAST_PATH = "/vast.php"
+    const val VIBIX_NEXT_PATH = "/next"
+    /** VAST-эндпоинт внешнего плеера «Плеер 4» (kurolesya, проверка 2026-12-16). */
+    const val VAST_HOST_BELOBOKA = "beloboka.link"
+    const val BELOBOKA_VAST_PATH = "/papk1bctlkst"
+    /** Верхний VAST-эндпоинт плеера «Плеер 5» (datavex + player-venom: pre/mid/post/nonlinear). */
+    const val VAST_HOST_DISTRIBREY = "distribrey.com"
+    const val DISTRIBREY_LOAD_XML_PATH = "/load-xml/"
+    /** VAST-эндпоинт плеера «Плеер 3» (stravers + rmp-vast). */
+    const val VAST_HOST_ADSTAG = "r3.adstag0102.xyz"
+    const val ADSTAG_VAST_PATH = "/code/video-steam/"
     /** Пустой VAST: валидный ответ «реклама не заполнена», чтобы плеер перешёл к контенту. */
     const val EMPTY_VAST_XML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VAST version=\"3.0\"></VAST>"
 
@@ -59,6 +72,40 @@ object AdFilter {
                 "$VAST_HOST$VAST_PATH"
         ),
         AdRule(
+            id = "vast-empty-vibix",
+            kind = AdRuleKind.REQUEST_VAST_EMPTY,
+            match = "https://1.vibix.org/vast.php",
+            evidence = "research.md: живая проверка 2026-12-16 — «Плеер 2» (Kinescope iframe, " +
+                "river-3-329.kinescopecdn.net) запрашивает 1.vibix.org/vast.php; VAST-wrapper " +
+                "ведёт на /next и два рекламных embed-ролика kinescope.io (20 с и 15 с) до основного видео"
+        ),
+        AdRule(
+            id = "vast-empty-beloboka-preroll",
+            kind = AdRuleKind.REQUEST_VAST_EMPTY,
+            match = "https://beloboka.link/papk1bctlkst",
+            evidence = "research.md: живая проверка 2026-12-16 — «Плеер 4» (kurolesya iframe) " +
+                "запрашивает beloboka.link/papk1bctlkst?slot=preroll; пустой VAST на все 4 " +
+                "кандидата оставляет плеер на паузе (no-fill bug), поэтому правило выключено; " +
+                "рабочий механизм для P4 — блокировка медиахоста hg.korotinushka.org",
+            enabled = false
+        ),
+        AdRule(
+            id = "vast-empty-distribrey-loadxml",
+            kind = AdRuleKind.REQUEST_VAST_EMPTY,
+            match = "https://distribrey.com/load-xml/",
+            evidence = "research.md: живая проверка 2026-12-16 — «Плеер 5» (datavex.ws + " +
+                "player-venom) берёт pre/middle/post/nonLinear VAST из distribrey.com/load-xml/; " +
+                "ответ VPAID ведёт к cdn.flashtalking.com через цепочку партнёрских VAST"
+        ),
+        AdRule(
+            id = "vast-empty-adstag0102",
+            kind = AdRuleKind.REQUEST_VAST_EMPTY,
+            match = "https://r3.adstag0102.xyz/code/video-steam/",
+            evidence = "research.md: живая проверка 2026-12-16 — «Плеер 3» (aboulia.stravers.live + " +
+                "rmp-vast) запрашивает r3.adstag0102.xyz/code/video-steam/?id=14&vast=3; сервер " +
+                "сейчас отвечает nobanner, правило фиксирует пустой VAST на случай заполнения"
+        ),
+        AdRule(
             id = "request-ad-video-host-xvacdn77",
             kind = AdRuleKind.REQUEST_HOST,
             match = AD_VIDEO_HOST,
@@ -71,9 +118,11 @@ object AdFilter {
             id = "request-ad-video-host-korotinushka",
             kind = AdRuleKind.REQUEST_HOST,
             match = AD_VIDEO_HOST_ALT,
-            evidence = "research.md: живая проверка 2026-12-15 на эмуляторе — первая рекламная вставка " +
-                "около 30 с; блокировка медиахоста не гарантирует переход к основному видео",
-            enabled = false
+            evidence = "research.md: живая проверка 2026-12-16 — «Плеер 4» (kurolesya iframe) " +
+                "получает VAST beloboka.link с MediaFile на hg.korotinushka.org; блокировка " +
+                "медиахоста переводит рекламный ролик в ошибку и сразу запускает основной контент " +
+                "(P1/P2/P3/P5 защищены пустым VAST и этот хост не запрашивают)",
+            enabled = true
         ),
         AdRule(
             id = "cosmetic-ad-containers",
@@ -145,6 +194,20 @@ object AdFilter {
             Regex("^/do2/[A-Za-z0-9_-]+/vast/?$", RegexOption.IGNORE_CASE).matches(path)
         ) {
             return rules.firstOrNull { it.id == "vast-empty-pupibujisareni" && it.enabled }
+        }
+        if (host == VAST_HOST_VIBIX && (path == VIBIX_VAST_PATH || path == VIBIX_NEXT_PATH)) {
+            return rules.firstOrNull { it.id == "vast-empty-vibix" && it.enabled }
+        }
+        if (host == VAST_HOST_BELOBOKA && path == BELOBOKA_VAST_PATH) {
+            return rules.firstOrNull { it.id == "vast-empty-beloboka-preroll" && it.enabled }
+        }
+        if (host == VAST_HOST_DISTRIBREY &&
+            (path == DISTRIBREY_LOAD_XML_PATH || path == DISTRIBREY_LOAD_XML_PATH.trimEnd('/'))
+        ) {
+            return rules.firstOrNull { it.id == "vast-empty-distribrey-loadxml" && it.enabled }
+        }
+        if (host == VAST_HOST_ADSTAG && path == ADSTAG_VAST_PATH) {
+            return rules.firstOrNull { it.id == "vast-empty-adstag0102" && it.enabled }
         }
         return null
     }

@@ -9,12 +9,17 @@ import org.junit.Test
 class AdFilterTest {
 
     @Test
-    fun unsafeOrUnconfirmedRequestsAreNotBlockedByDefault() {
-        // Живая проверка 2026-12-15: блокировка медиахоста преролла остановила
-        // переход к основному видео, поэтому сетевые правила выключены.
-        assertTrue(AdFilter.networkRules().isEmpty())
-        assertFalse(AdFilter.shouldBlock("https://xvacdn77.pupibujisareni.com/ad") != null)
-        assertFalse(AdFilter.isBlocked("https://hg.korotinushka.org/ad"))
+    fun onlyConfirmedAdMediaHostIsBlockedByDefault() {
+        // Живая проверка 2026-12-16: у «Плеера 4» (kurolesya) пустой VAST оставляет
+        // плеер на паузе, а блокировка медиахоста hg.korotinushka.org переводит
+        // рекламный ролик в ошибку и запускает основной контент. Остальные
+        // медиахосты остаются выключенными до подтверждения безопасного перехода.
+        val rules = AdFilter.networkRules()
+        assertEquals(listOf("request-ad-video-host-korotinushka"), rules.map { it.id })
+        val blocked = AdFilter.shouldBlock("https://hg.korotinushka.org/video/frag.png")
+        assertNotNull(blocked)
+        assertEquals("request-ad-video-host-korotinushka", blocked!!.id)
+        assertFalse(AdFilter.isBlocked("https://xvacdn77.pupibujisareni.com/ad"))
         assertFalse(AdFilter.isBlocked("https://ru7.zona-tv.link/"))
         assertFalse(AdFilter.isBlocked("not a url"))
         assertFalse(AdFilter.isBlocked(null))
@@ -39,10 +44,16 @@ class AdFilterTest {
             assertTrue(rule.id.isNotBlank())
             assertTrue(rule.match.isNotBlank())
             assertTrue(rule.evidence.isNotBlank())
-            if (rule.kind != AdRuleKind.REQUEST_HOST) assertTrue(rule.enabled)
+            if (rule.kind != AdRuleKind.REQUEST_HOST) {
+                // Единственное выключенное VAST-правило — beloboka: пустой VAST
+                // оставляет kurolesya-плеер на паузе, поэтому для P4 блокируется медиахост.
+                assertTrue(rule.enabled || rule.id == "vast-empty-beloboka-preroll")
+            }
         }
+        assertFalse(AdFilter.rules.first { it.id == "vast-empty-beloboka-preroll" }.enabled)
         assertTrue(AdFilter.rules.any { it.kind == AdRuleKind.COSMETIC_TEXT && it.enabled })
-        assertEquals(0, AdFilter.rules.count { it.kind == AdRuleKind.REQUEST_HOST && it.enabled })
+        assertEquals(1, AdFilter.rules.count { it.kind == AdRuleKind.REQUEST_HOST && it.enabled })
+        assertTrue(AdFilter.rules.any { it.kind == AdRuleKind.REQUEST_HOST && !it.enabled })
         assertTrue(AdFilter.EMPTY_VAST_XML.contains("<VAST"))
     }
 
@@ -65,5 +76,43 @@ class AdFilterTest {
         assertEquals(null, AdFilter.shouldRewriteVast("https://ru7.zona-tv.link/media-router/vv/1.m3u8"))
         assertEquals(null, AdFilter.shouldRewriteVast("not a url"))
         assertEquals(null, AdFilter.shouldRewriteVast(null))
+    }
+
+    @Test
+    fun externalPlayerVastEndpointsAreRewrittenToEmptyVast() {
+        val vibix = AdFilter.shouldRewriteVast(
+            "https://1.vibix.org/vast.php?partner_id=4860095&format=2&cid=1382256,12042730,678294059"
+        )
+        assertNotNull(vibix)
+        assertEquals("vast-empty-vibix", vibix!!.id)
+        assertNotNull(AdFilter.shouldRewriteVast("https://1.vibix.org/next?tid=abc&pod=[PODSEQUENCE]"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://2.vibix.org/vast.php?partner_id=4860095"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://1.vibix.org/embed/player"))
+
+        // Beloboka: пустой VAST оставляет kurolesya-плеер на паузе, правило выключено;
+        // для P4 блокируется медиахост hg.korotinushka.org (см. выше).
+        assertEquals(null, AdFilter.shouldRewriteVast(
+            "https://beloboka.link/papk1bctlkst?token=abc&slot=preroll&width=1209&height=420"
+        ))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://beloboka.link/users-stats/api/v1/sdk.js"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://beloboka.link/q7m4xk9v2n6p?creativeId=204&event=start"))
+
+        val distribrey = AdFilter.shouldRewriteVast(
+            "https://distribrey.com/load-xml/?id=386881&roll=pre&dcc=1&maximp=2&imdb=12042730&kp=1382256"
+        )
+        assertNotNull(distribrey)
+        assertEquals("vast-empty-distribrey-loadxml", distribrey!!.id)
+        assertNotNull(AdFilter.shouldRewriteVast("https://distribrey.com/load-xml/?id=5241&roll=mid"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://distribrey.com/getads/?id=386881&type=linear"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://distribrey.com/event-init-player/?pid6=386881"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://sub.distribrey.com/load-xml/?id=1"))
+
+        val adstag = AdFilter.shouldRewriteVast(
+            "https://r3.adstag0102.xyz/code/video-steam/?id=14&vast=3&channel1=ru7.zona-tv.link"
+        )
+        assertNotNull(adstag)
+        assertEquals("vast-empty-adstag0102", adstag!!.id)
+        assertEquals(null, AdFilter.shouldRewriteVast("https://r3.adstag0102.xyz/code/other/?id=14"))
+        assertEquals(null, AdFilter.shouldRewriteVast("https://r4.adstag0102.xyz/code/video-steam/?id=14"))
     }
 }
